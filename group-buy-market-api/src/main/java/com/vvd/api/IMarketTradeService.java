@@ -2,6 +2,8 @@ package com.vvd.api;
 
 import com.vvd.api.dto.LockMarketPayOrderRequestDTO;
 import com.vvd.api.dto.LockMarketPayOrderResponseDTO;
+import com.vvd.api.dto.SettlementMarketPayOrderRequestDTO;
+import com.vvd.api.dto.SettlementMarketPayOrderResponseDTO;
 import com.vvd.api.response.Response;
 
 /**
@@ -13,5 +15,14 @@ public interface IMarketTradeService {
 
     Response<LockMarketPayOrderResponseDTO> lockMarketPayOrder(
         LockMarketPayOrderRequestDTO lockMarketPayOrderRequestDTO);
+
+    /**
+     * 营销交易结算（上游支付成功后回调此接口推进拼团成团进度）
+     *
+     * @param requestDTO 结算请求参数
+     * @return 结算响应结果
+     */
+    Response<SettlementMarketPayOrderResponseDTO> settlementMarketPayOrder(
+        SettlementMarketPayOrderRequestDTO requestDTO);
 
 }

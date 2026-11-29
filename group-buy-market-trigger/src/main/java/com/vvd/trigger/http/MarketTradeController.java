@@ -4,6 +4,8 @@ import com.alibaba.fastjson.JSON;
 import com.vvd.api.IMarketTradeService;
 import com.vvd.api.dto.LockMarketPayOrderRequestDTO;
 import com.vvd.api.dto.LockMarketPayOrderResponseDTO;
+import com.vvd.api.dto.SettlementMarketPayOrderRequestDTO;
+import com.vvd.api.dto.SettlementMarketPayOrderResponseDTO;
 import com.vvd.api.response.Response;
 import com.vvd.domain.activity.model.entity.MarketProductEntity;
 import com.vvd.domain.activity.model.entity.TrialBalanceEntity;
@@ -12,9 +14,12 @@ import com.vvd.domain.activity.service.IIndexGroupBuyMarketService;
 import com.vvd.domain.trade.model.entity.MarketPayOrderEntity;
 import com.vvd.domain.trade.model.entity.PayActivityEntity;
 import com.vvd.domain.trade.model.entity.PayDiscountEntity;
+import com.vvd.domain.trade.model.entity.TradePaySettlementEntity;
+import com.vvd.domain.trade.model.entity.TradePaySuccessEntity;
 import com.vvd.domain.trade.model.entity.UserEntity;
 import com.vvd.domain.trade.model.valobj.GroupBuyProgressVO;
 import com.vvd.domain.trade.service.ITradeLockOrderService;
+import com.vvd.domain.trade.service.ITradeSettlementOrderService;
 import com.vvd.types.enums.ResponseCode;
 import com.vvd.types.exception.AppException;
 import java.util.Objects;
@@ -43,6 +48,10 @@ public class MarketTradeController implements IMarketTradeService {
 
     @Resource
     private ITradeLockOrderService tradeLockOrderService;
+
+    @Resource
+    private ITradeSettlementOrderService tradeSettlementOrderService;
+
 
     @RequestMapping(value = "lock_market_pay_order", method = RequestMethod.POST)
     @Override
@@ -76,7 +85,8 @@ public class MarketTradeController implements IMarketTradeService {
                     .build();
             }
             // 查询 outTradeNo 是否已经存在交易记录
-            MarketPayOrderEntity marketPayOrderEntity = tradeLockOrderService.queryNoPayMarketPayOrderByOutTradeNo(userId,
+            MarketPayOrderEntity marketPayOrderEntity = tradeLockOrderService.queryNoPayMarketPayOrderByOutTradeNo(
+                userId,
                 outTradeNo);
             if (null != marketPayOrderEntity) {
                 LockMarketPayOrderResponseDTO lockMarketPayOrderResponseDTO = LockMarketPayOrderResponseDTO.builder()
@@ -85,7 +95,8 @@ public class MarketTradeController implements IMarketTradeService {
                     .tradeOrderStatus(marketPayOrderEntity.getTradeOrderStatusEnumVO().getCode())
                     .build();
 
-                log.info("交易锁单记录(存在):{} marketPayOrderEntity:{}", userId, JSON.toJSONString(marketPayOrderEntity));
+                log.info("交易锁单记录(存在):{} marketPayOrderEntity:{}", userId,
+                    JSON.toJSONString(marketPayOrderEntity));
                 return Response.<LockMarketPayOrderResponseDTO>builder()
                     .code(ResponseCode.SUCCESS.getCode())
                     .info(ResponseCode.SUCCESS.getInfo())
@@ -140,7 +151,9 @@ public class MarketTradeController implements IMarketTradeService {
                     .startTime(groupBuyActivityDiscountVO.getStartTime())
                     .endTime(groupBuyActivityDiscountVO.getEndTime())
                     .targetCount(groupBuyActivityDiscountVO.getTarget())
+                    .validTime(groupBuyActivityDiscountVO.getValidTime())
                     .build(),
+
                 PayDiscountEntity.builder()
                     .source(source)
                     .channel(channel)
@@ -174,6 +187,78 @@ public class MarketTradeController implements IMarketTradeService {
             log.error("营销交易锁单服务失败:{} LockMarketPayOrderRequestDTO:{}",
                 lockMarketPayOrderRequestDTO.getUserId(), JSON.toJSONString(lockMarketPayOrderRequestDTO), e);
             return Response.<LockMarketPayOrderResponseDTO>builder()
+                .code(ResponseCode.UN_ERROR.getCode())
+                .info(ResponseCode.UN_ERROR.getInfo())
+                .build();
+        }
+    }
+
+    /**
+     * 营销交易结算 HTTP 接口：校验参数 -> 调用结算领域服务 -> 包装统一响应返回
+     *
+     * @param requestDTO 结算请求参数
+     * @return 结算响应结果
+     */
+    @RequestMapping(value = "settlement_market_pay_order", method = RequestMethod.POST)
+    @Override
+    public Response<SettlementMarketPayOrderResponseDTO> settlementMarketPayOrder(
+        @RequestBody SettlementMarketPayOrderRequestDTO requestDTO) {
+        try {
+            if (null == requestDTO) {
+                return Response.<SettlementMarketPayOrderResponseDTO>builder()
+                    .code(ResponseCode.ILLEGAL_PARAMETER.getCode())
+                    .info(ResponseCode.ILLEGAL_PARAMETER.getInfo())
+                    .build();
+            }
+
+            log.info("营销交易组队结算开始:{} outTradeNo:{}", requestDTO.getUserId(), requestDTO.getOutTradeNo());
+
+            // 校验必填参数，防止空参数穿透到领域层责任链
+            if (StringUtils.isBlank(requestDTO.getUserId()) || StringUtils.isBlank(requestDTO.getSource())
+                || StringUtils.isBlank(requestDTO.getChannel()) || StringUtils.isBlank(requestDTO.getOutTradeNo())
+                || null == requestDTO.getOutTradeTime()) {
+                return Response.<SettlementMarketPayOrderResponseDTO>builder()
+                    .code(ResponseCode.ILLEGAL_PARAMETER.getCode())
+                    .info(ResponseCode.ILLEGAL_PARAMETER.getInfo())
+                    .build();
+            }
+
+            // 调用交易结算领域服务执行规则校验与事务落库
+            TradePaySettlementEntity tradePaySettlementEntity = tradeSettlementOrderService.settlementMarketPayOrder(
+                TradePaySuccessEntity.builder()
+                    .source(requestDTO.getSource())
+                    .channel(requestDTO.getChannel())
+                    .userId(requestDTO.getUserId())
+                    .outTradeNo(requestDTO.getOutTradeNo())
+                    .outTradeTime(requestDTO.getOutTradeTime())
+                    .build());
+
+            SettlementMarketPayOrderResponseDTO responseDTO = SettlementMarketPayOrderResponseDTO.builder()
+                .userId(tradePaySettlementEntity.getUserId())
+                .teamId(tradePaySettlementEntity.getTeamId())
+                .activityId(tradePaySettlementEntity.getActivityId())
+                .outTradeNo(tradePaySettlementEntity.getOutTradeNo())
+                .build();
+
+            log.info("营销交易组队结算完成:{} outTradeNo:{} response:{}",
+                requestDTO.getUserId(), requestDTO.getOutTradeNo(), JSON.toJSONString(responseDTO));
+
+            return Response.<SettlementMarketPayOrderResponseDTO>builder()
+                .code(ResponseCode.SUCCESS.getCode())
+                .info(ResponseCode.SUCCESS.getInfo())
+                .data(responseDTO)
+                .build();
+        } catch (AppException e) {
+            log.error("营销交易组队结算业务异常:{} requestDTO:{}", requestDTO.getUserId(),
+                JSON.toJSONString(requestDTO), e);
+            return Response.<SettlementMarketPayOrderResponseDTO>builder()
+                .code(e.getCode())
+                .info(e.getInfo())
+                .build();
+        } catch (Exception e) {
+            log.error("营销交易组队结算服务失败:{} requestDTO:{}", requestDTO.getUserId(),
+                JSON.toJSONString(requestDTO), e);
+            return Response.<SettlementMarketPayOrderResponseDTO>builder()
                 .code(ResponseCode.UN_ERROR.getCode())
                 .info(ResponseCode.UN_ERROR.getInfo())
                 .build();

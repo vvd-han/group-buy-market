@@ -1,7 +1,9 @@
 package com.vvd.domain.trade.adapter.repository;
 
 import com.vvd.domain.trade.model.aggregate.GroupBuyOrderAggregate;
+import com.vvd.domain.trade.model.aggregate.GroupBuyTeamSettlementAggregate;
 import com.vvd.domain.trade.model.entity.GroupBuyActivityEntity;
+import com.vvd.domain.trade.model.entity.GroupBuyTeamEntity;
 import com.vvd.domain.trade.model.entity.MarketPayOrderEntity;
 import com.vvd.domain.trade.model.valobj.GroupBuyProgressVO;
 
@@ -53,5 +55,30 @@ public interface ITradeRepository {
      * @return 用户已参与次数
      */
     Integer queryOrderCountByActivityId(Long activityId, String userId);
+
+    /**
+     * 根据拼团组队ID查询拼团主单实体（供结算规则链校验有效时间窗与成团进度）
+     *
+     * @param teamId 拼单组队ID
+     * @return 拼团组队实体，查无记录时返回 null
+     */
+    GroupBuyTeamEntity queryGroupBuyTeamByTeamId(String teamId);
+
+    /**
+     * 原子执行拼团交易结算（更新明细完成状态、累加完成人数；满员时更新主单完成并写入本地回调任务表）
+     *
+     * @param groupBuyTeamSettlementAggregate 拼团结算聚合对象
+     * @return true 表示本次结算刚好触发满员成团，false 表示拼团仍在进行中
+     */
+    boolean settlementMarketPayOrder(GroupBuyTeamSettlementAggregate groupBuyTeamSettlementAggregate);
+
+    /**
+     * 判断渠道来源（source + channel）是否命中 DCC 动态黑名单
+     *
+     * @param source  渠道
+     * @param channel 来源
+     * @return true 表示命中黑名单需要拦截，false 表示放行
+     */
+    boolean isSCBlackIntercept(String source, String channel);
 
 }

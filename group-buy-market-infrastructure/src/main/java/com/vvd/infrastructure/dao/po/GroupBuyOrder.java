@@ -67,6 +67,23 @@ public class GroupBuyOrder {
      */
     private Integer status;
     /**
+     * 拼团有效开始时间
+     */
+    private Date validStartTime;
+    /**
+     * 拼团有效结束时间
+     */
+    private Date validEndTime;
+    /**
+     * 回调类型（HTTP、MQ）
+     */
+    private String notifyType;
+    /**
+     * 回调地址（HTTP 回调时使用）
+     */
+    private String notifyUrl;
+
+    /**
      * 创建时间
      */
     private Date createTime;

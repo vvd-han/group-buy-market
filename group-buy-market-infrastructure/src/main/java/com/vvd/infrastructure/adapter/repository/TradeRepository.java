@@ -1,24 +1,36 @@
 package com.vvd.infrastructure.adapter.repository;
 
+import com.alibaba.fastjson.JSON;
 import com.vvd.domain.trade.adapter.repository.ITradeRepository;
 import com.vvd.domain.trade.model.aggregate.GroupBuyOrderAggregate;
+import com.vvd.domain.trade.model.aggregate.GroupBuyTeamSettlementAggregate;
 import com.vvd.domain.trade.model.entity.GroupBuyActivityEntity;
+import com.vvd.domain.trade.model.entity.GroupBuyTeamEntity;
 import com.vvd.domain.trade.model.entity.MarketPayOrderEntity;
 import com.vvd.domain.trade.model.entity.PayActivityEntity;
 import com.vvd.domain.trade.model.entity.PayDiscountEntity;
+import com.vvd.domain.trade.model.entity.TradePaySuccessEntity;
 import com.vvd.domain.trade.model.entity.UserEntity;
 import com.vvd.domain.trade.model.valobj.GroupBuyProgressVO;
 import com.vvd.domain.trade.model.valobj.TradeOrderStatusEnumVO;
 import com.vvd.infrastructure.dao.IGroupBuyActivityDao;
 import com.vvd.infrastructure.dao.IGroupBuyOrderDao;
 import com.vvd.infrastructure.dao.IGroupBuyOrderListDao;
+import com.vvd.infrastructure.dao.INotifyTaskDao;
 import com.vvd.infrastructure.dao.po.GroupBuyActivity;
 import com.vvd.infrastructure.dao.po.GroupBuyOrder;
 import com.vvd.infrastructure.dao.po.GroupBuyOrderList;
+import com.vvd.infrastructure.dao.po.NotifyTask;
+import com.vvd.infrastructure.dcc.DCCService;
 import com.vvd.types.common.Constants;
 import com.vvd.types.enums.ActivityStatusEnumVO;
+import com.vvd.types.enums.GroupBuyOrderEnumVO;
 import com.vvd.types.enums.ResponseCode;
 import com.vvd.types.exception.AppException;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
 import javax.annotation.Resource;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -43,6 +55,12 @@ public class TradeRepository implements ITradeRepository {
     @Resource
     private IGroupBuyActivityDao groupBuyActivityDao;
 
+    @Resource
+    private INotifyTaskDao notifyTaskDao;
+
+    @Resource
+    private DCCService dccService;
+
 
     @Override
     public MarketPayOrderEntity queryMarketPayOrderEntityByOutTradeNo(String userId, String outTradeNo) {
@@ -59,6 +77,7 @@ public class TradeRepository implements ITradeRepository {
             .orderId(groupBuyOrderListRes.getOrderId())
             .deductionPrice(groupBuyOrderListRes.getDeductionPrice())
             .tradeOrderStatusEnumVO(TradeOrderStatusEnumVO.valueOf(groupBuyOrderListRes.getStatus()))
+            .teamId(groupBuyOrderListRes.getTeamId())
             .build();
     }
 
@@ -82,7 +101,14 @@ public class TradeRepository implements ITradeRepository {
         if (StringUtils.isBlank(teamId)) {
             teamId = RandomStringUtils.randomNumeric(8);
 
-            // 构建拼团订单
+            // 计算拼团有效时间窗：以当前时间为起点，按活动配置的 validTime（默认 15 分钟）推算截止时间
+            Date currentDate = new Date();
+            Calendar calendar = Calendar.getInstance();
+            calendar.setTime(currentDate);
+            Integer validTime = null != payActivityEntity.getValidTime() ? payActivityEntity.getValidTime() : 15;
+            calendar.add(Calendar.MINUTE, validTime);
+
+            // 构建拼团主单（补齐有效时间窗与默认回调类型）
             GroupBuyOrder groupBuyOrder = GroupBuyOrder.builder()
                 .teamId(teamId)
                 .activityId(payActivityEntity.getActivityId())
@@ -94,6 +120,9 @@ public class TradeRepository implements ITradeRepository {
                 .targetCount(payActivityEntity.getTargetCount())
                 .completeCount(0)
                 .lockCount(1)
+                .validStartTime(currentDate)
+                .validEndTime(calendar.getTime())
+                .notifyType("HTTP")
                 .build();
 
             groupBuyOrderDao.insert(groupBuyOrder);
@@ -134,6 +163,7 @@ public class TradeRepository implements ITradeRepository {
             .orderId(orderId)
             .deductionPrice(payDiscountEntity.getDeductionPrice())
             .tradeOrderStatusEnumVO(TradeOrderStatusEnumVO.CREATE)
+            .teamId(teamId)
             .build();
     }
 
@@ -193,6 +223,107 @@ public class TradeRepository implements ITradeRepository {
         groupBuyOrderListReq.setActivityId(activityId);
         groupBuyOrderListReq.setUserId(userId);
         return groupBuyOrderListDao.queryOrderCountByActivityId(groupBuyOrderListReq);
+    }
+
+    /**
+     * 根据拼团组队ID查询拼团主单领域实体
+     *
+     * @param teamId 拼单组队ID
+     * @return 拼团组队实体，查无记录时返回 null
+     */
+    @Override
+    public GroupBuyTeamEntity queryGroupBuyTeamByTeamId(String teamId) {
+        GroupBuyOrder groupBuyOrder = groupBuyOrderDao.queryGroupBuyTeamByTeamId(teamId);
+        if (null == groupBuyOrder) {
+            return null;
+        }
+        return GroupBuyTeamEntity.builder()
+            .teamId(groupBuyOrder.getTeamId())
+            .activityId(groupBuyOrder.getActivityId())
+            .targetCount(groupBuyOrder.getTargetCount())
+            .completeCount(groupBuyOrder.getCompleteCount())
+            .lockCount(groupBuyOrder.getLockCount())
+            .status(GroupBuyOrderEnumVO.valueOf(groupBuyOrder.getStatus()))
+            .validStartTime(groupBuyOrder.getValidStartTime())
+            .validEndTime(groupBuyOrder.getValidEndTime())
+            .notifyUrl(groupBuyOrder.getNotifyUrl())
+            .build();
+    }
+
+    /**
+     * 在同一本地事务中完成交易结算：推进明细完成 -> 累加完成数 -> 满员时推进主单完成并写入本地回调任务表
+     *
+     * @param groupBuyTeamSettlementAggregate 拼团结算聚合对象
+     * @return true 表示本单触发满员成团并已写入回调任务，false 表示仍未满员
+     */
+    @Transactional(timeout = 500)
+    @Override
+    public boolean settlementMarketPayOrder(GroupBuyTeamSettlementAggregate groupBuyTeamSettlementAggregate) {
+        UserEntity userEntity = groupBuyTeamSettlementAggregate.getUserEntity();
+        GroupBuyTeamEntity groupBuyTeamEntity = groupBuyTeamSettlementAggregate.getGroupBuyTeamEntity();
+        TradePaySuccessEntity tradePaySuccessEntity = groupBuyTeamSettlementAggregate.getTradePaySuccessEntity();
+
+        // 1. 更新用户拼单明细状态：0(初始锁定) -> 1(消费完成)，记录真实支付时间
+        GroupBuyOrderList groupBuyOrderListReq = new GroupBuyOrderList();
+        groupBuyOrderListReq.setUserId(userEntity.getUserId());
+        groupBuyOrderListReq.setOutTradeNo(tradePaySuccessEntity.getOutTradeNo());
+        groupBuyOrderListReq.setOutTradeTime(tradePaySuccessEntity.getOutTradeTime());
+
+        int updateOrderListStatusCount = groupBuyOrderListDao.updateOrderStatus2COMPLETE(groupBuyOrderListReq);
+        if (1 != updateOrderListStatusCount) {
+            throw new AppException(ResponseCode.UPDATE_ZERO);
+        }
+
+        // 2. 累加拼团主单已完成人数（SQL 内带 complete_count < target_count 条件防并发超加）
+        int updateAddCount = groupBuyOrderDao.updateAddCompleteCount(groupBuyTeamEntity.getTeamId());
+        if (1 != updateAddCount) {
+            throw new AppException(ResponseCode.UPDATE_ZERO);
+        }
+
+        // 3. 若本次支付刚好凑齐最后 1 人，则在同事务内将主单置为完成，并写入本地消息表 notify_task
+        if (groupBuyTeamEntity.getTargetCount() - groupBuyTeamEntity.getCompleteCount() == 1) {
+            int updateOrderStatusCount = groupBuyOrderDao.updateOrderStatus2COMPLETE(groupBuyTeamEntity.getTeamId());
+            if (1 != updateOrderStatusCount) {
+                throw new AppException(ResponseCode.UPDATE_ZERO);
+            }
+
+            // 查询该团所有已支付完成的外部单号列表，作为成团回调的业务载荷
+            List<String> outTradeNoList = groupBuyOrderListDao.queryGroupBuyCompleteOrderOutTradeNoListByTeamId(
+                groupBuyTeamEntity.getTeamId());
+
+            // 组装本地回调任务记录（uuid 按 teamId_trade_settlement 唯一，防止同一拼团重复发通知）
+            NotifyTask notifyTask = new NotifyTask();
+            notifyTask.setActivityId(groupBuyTeamEntity.getActivityId());
+            notifyTask.setTeamId(groupBuyTeamEntity.getTeamId());
+            notifyTask.setNotifyCategory("trade_settlement");
+            notifyTask.setNotifyType("HTTP");
+            notifyTask.setNotifyUrl(StringUtils.isNotBlank(groupBuyTeamEntity.getNotifyUrl())
+                ? groupBuyTeamEntity.getNotifyUrl() : "暂无");
+            notifyTask.setNotifyCount(0);
+            notifyTask.setNotifyStatus(0);
+            notifyTask.setUuid(groupBuyTeamEntity.getTeamId() + Constants.UNDERLINE + "trade_settlement");
+            notifyTask.setParameterJson(JSON.toJSONString(new HashMap<String, Object>() {{
+                put("teamId", groupBuyTeamEntity.getTeamId());
+                put("outTradeNoList", outTradeNoList);
+            }}));
+
+            notifyTaskDao.insert(notifyTask);
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * 判断渠道来源是否命中 DCC 动态黑名单
+     *
+     * @param source  渠道
+     * @param channel 来源
+     * @return true 拦截，false 放行
+     */
+    @Override
+    public boolean isSCBlackIntercept(String source, String channel) {
+        return dccService.isSCBlackIntercept(source, channel);
     }
 
 }
