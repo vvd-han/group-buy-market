@@ -5,7 +5,9 @@ import com.vvd.domain.trade.model.aggregate.GroupBuyTeamSettlementAggregate;
 import com.vvd.domain.trade.model.entity.GroupBuyActivityEntity;
 import com.vvd.domain.trade.model.entity.GroupBuyTeamEntity;
 import com.vvd.domain.trade.model.entity.MarketPayOrderEntity;
+import com.vvd.domain.trade.model.entity.NotifyTaskEntity;
 import com.vvd.domain.trade.model.valobj.GroupBuyProgressVO;
+import java.util.List;
 
 /**
  * @author hanjiazhi
@@ -80,5 +82,44 @@ public interface ITradeRepository {
      * @return true 表示命中黑名单需要拦截，false 表示放行
      */
     boolean isSCBlackIntercept(String source, String channel);
+
+    /**
+     * 查询所有未执行完成的回调任务列表（status 为 0-初始 或 2-重试，供定时补偿 Job 扫描）
+     *
+     * @return 未完成回调任务列表
+     */
+    List<NotifyTaskEntity> queryUnExecutedNotifyTaskList();
+
+    /**
+     * 查询指定拼团队伍下未执行完成的回调任务列表（供成团后实时触发回调）
+     *
+     * @param teamId 拼单组队ID
+     * @return 未完成回调任务列表
+     */
+    List<NotifyTaskEntity> queryUnExecutedNotifyTaskList(String teamId);
+
+    /**
+     * 更新回调任务状态为“完成”（notify_status = 1，同时 notify_count + 1）
+     *
+     * @param notifyTaskEntity 回调任务实体
+     * @return 更新影响行数
+     */
+    int updateNotifyTaskStatusSuccess(NotifyTaskEntity notifyTaskEntity);
+
+    /**
+     * 更新回调任务状态为“失败”（重试达上限后标记为终态 notify_status = 3）
+     *
+     * @param notifyTaskEntity 回调任务实体
+     * @return 更新影响行数
+     */
+    int updateNotifyTaskStatusError(NotifyTaskEntity notifyTaskEntity);
+
+    /**
+     * 更新回调任务状态为“重试”（notify_status = 2，notify_count + 1，等待下次定时任务补偿）
+     *
+     * @param notifyTaskEntity 回调任务实体
+     * @return 更新影响行数
+     */
+    int updateNotifyTaskStatusRetry(NotifyTaskEntity notifyTaskEntity);
 
 }

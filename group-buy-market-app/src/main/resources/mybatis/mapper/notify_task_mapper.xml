@@ -28,4 +28,67 @@
                 now(), now())
     </insert>
 
+    <select id="queryUnExecutedNotifyTaskList" resultMap="dataMap">
+        select id,
+               activity_id,
+               team_id,
+               notify_category,
+               notify_type,
+               notify_mq,
+               notify_url,
+               notify_count,
+               notify_status,
+               parameter_json,
+               uuid
+        from notify_task
+        where notify_status in (0, 2)
+        limit 50
+    </select>
+
+    <select id="queryUnExecutedNotifyTaskListByTeamId" parameterType="java.lang.String"
+        resultMap="dataMap">
+        select id,
+               activity_id,
+               team_id,
+               notify_category,
+               notify_type,
+               notify_mq,
+               notify_url,
+               notify_count,
+               notify_status,
+               parameter_json,
+               uuid
+        from notify_task
+        where team_id = #{teamId}
+          and notify_status in (0, 2)
+    </select>
+
+    <update id="updateNotifyTaskStatusSuccess"
+        parameterType="com.vvd.infrastructure.dao.po.NotifyTask">
+        update notify_task
+        set notify_count  = notify_count + 1,
+            notify_status = 1,
+            update_time   = now()
+        where uuid = #{uuid}
+    </update>
+
+    <update id="updateNotifyTaskStatusError"
+        parameterType="com.vvd.infrastructure.dao.po.NotifyTask">
+        update notify_task
+        set notify_count  = notify_count + 1,
+            notify_status = 3,
+            update_time   = now()
+        where uuid = #{uuid}
+    </update>
+
+    <update id="updateNotifyTaskStatusRetry"
+        parameterType="com.vvd.infrastructure.dao.po.NotifyTask">
+        update notify_task
+        set notify_count  = notify_count + 1,
+            notify_status = 2,
+            update_time   = now()
+        where uuid = #{uuid}
+    </update>
+
+
 </mapper>

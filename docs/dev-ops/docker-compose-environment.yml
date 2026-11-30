@@ -82,6 +82,20 @@ services:
       redis:
         condition: service_healthy
 
+  # RabbitMQ（管理后台 http://127.0.0.1:15672 账密 admin/admin）
+  rabbitmq:
+    image: rabbitmq:3.12-management
+    container_name: rabbitmq
+    restart: always
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: admin
+      RABBITMQ_DEFAULT_PASS: admin
+    networks:
+      - my-network
+
 networks:
   my-network:
     driver: bridge

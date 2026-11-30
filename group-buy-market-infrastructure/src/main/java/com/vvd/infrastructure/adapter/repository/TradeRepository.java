@@ -7,6 +7,7 @@ import com.vvd.domain.trade.model.aggregate.GroupBuyTeamSettlementAggregate;
 import com.vvd.domain.trade.model.entity.GroupBuyActivityEntity;
 import com.vvd.domain.trade.model.entity.GroupBuyTeamEntity;
 import com.vvd.domain.trade.model.entity.MarketPayOrderEntity;
+import com.vvd.domain.trade.model.entity.NotifyTaskEntity;
 import com.vvd.domain.trade.model.entity.PayActivityEntity;
 import com.vvd.domain.trade.model.entity.PayDiscountEntity;
 import com.vvd.domain.trade.model.entity.TradePaySuccessEntity;
@@ -27,6 +28,7 @@ import com.vvd.types.enums.ActivityStatusEnumVO;
 import com.vvd.types.enums.GroupBuyOrderEnumVO;
 import com.vvd.types.enums.ResponseCode;
 import com.vvd.types.exception.AppException;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.HashMap;
@@ -34,6 +36,7 @@ import java.util.List;
 import javax.annotation.Resource;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -60,6 +63,10 @@ public class TradeRepository implements ITradeRepository {
 
     @Resource
     private DCCService dccService;
+
+
+    @Value("${spring.rabbitmq.config.producer.topic_team_success.routing_key}")
+    private String topic_team_success;
 
 
     @Override
@@ -301,6 +308,7 @@ public class TradeRepository implements ITradeRepository {
                 ? groupBuyTeamEntity.getNotifyUrl() : "暂无");
             notifyTask.setNotifyCount(0);
             notifyTask.setNotifyStatus(0);
+            notifyTask.setNotifyMQ(topic_team_success);
             notifyTask.setUuid(groupBuyTeamEntity.getTeamId() + Constants.UNDERLINE + "trade_settlement");
             notifyTask.setParameterJson(JSON.toJSONString(new HashMap<String, Object>() {{
                 put("teamId", groupBuyTeamEntity.getTeamId());
@@ -324,6 +332,96 @@ public class TradeRepository implements ITradeRepository {
     @Override
     public boolean isSCBlackIntercept(String source, String channel) {
         return dccService.isSCBlackIntercept(source, channel);
+    }
+
+    /**
+     * 查询全部未完成的回调任务并转换为领域实体列表
+     *
+     * @return 待执行回调任务实体列表
+     */
+    @Override
+    public List<NotifyTaskEntity> queryUnExecutedNotifyTaskList() {
+        List<NotifyTask> notifyTaskList = notifyTaskDao.queryUnExecutedNotifyTaskList();
+        return convertNotifyTaskList(notifyTaskList);
+    }
+
+    /**
+     * 查询指定拼团队伍下未完成的回调任务并转换为领域实体列表
+     *
+     * @param teamId 拼单组队ID
+     * @return 待执行回调任务实体列表
+     */
+    @Override
+    public List<NotifyTaskEntity> queryUnExecutedNotifyTaskList(String teamId) {
+        List<NotifyTask> notifyTaskList = notifyTaskDao.queryUnExecutedNotifyTaskListByTeamId(teamId);
+        return convertNotifyTaskList(notifyTaskList);
+    }
+
+    /**
+     * 更新回调任务状态为“完成”
+     *
+     * @param notifyTaskEntity 回调任务实体
+     * @return 更新影响行数
+     */
+    @Override
+    public int updateNotifyTaskStatusSuccess(NotifyTaskEntity notifyTaskEntity) {
+        NotifyTask notifyTask = NotifyTask.builder()
+            .teamId(notifyTaskEntity.getTeamId())
+            .uuid(notifyTaskEntity.getUuid())
+            .build();
+        return notifyTaskDao.updateNotifyTaskStatusSuccess(notifyTask);
+    }
+
+    /**
+     * 更新回调任务状态为“失败”
+     *
+     * @param notifyTaskEntity 回调任务实体
+     * @return 更新影响行数
+     */
+    @Override
+    public int updateNotifyTaskStatusError(NotifyTaskEntity notifyTaskEntity) {
+        NotifyTask notifyTask = NotifyTask.builder()
+            .teamId(notifyTaskEntity.getTeamId())
+            .uuid(notifyTaskEntity.getUuid())
+            .build();
+        return notifyTaskDao.updateNotifyTaskStatusError(notifyTask);
+    }
+
+    /**
+     * 更新回调任务状态为“重试”
+     *
+     * @param notifyTaskEntity 回调任务实体
+     * @return 更新影响行数
+     */
+    @Override
+    public int updateNotifyTaskStatusRetry(NotifyTaskEntity notifyTaskEntity) {
+        NotifyTask notifyTask = NotifyTask.builder()
+            .teamId(notifyTaskEntity.getTeamId())
+            .uuid(notifyTaskEntity.getUuid())
+            .build();
+        return notifyTaskDao.updateNotifyTaskStatusRetry(notifyTask);
+    }
+
+    /**
+     * 将持久化对象列表转换为领域实体列表
+     */
+    private List<NotifyTaskEntity> convertNotifyTaskList(List<NotifyTask> notifyTaskList) {
+        if (null == notifyTaskList || notifyTaskList.isEmpty()) {
+            return new ArrayList<>();
+        }
+        List<NotifyTaskEntity> result = new ArrayList<>(notifyTaskList.size());
+        for (NotifyTask notifyTask : notifyTaskList) {
+            result.add(NotifyTaskEntity.builder()
+                .teamId(notifyTask.getTeamId())
+                .notifyType(notifyTask.getNotifyType())
+                .notifyMQ(notifyTask.getNotifyMQ())
+                .notifyUrl(notifyTask.getNotifyUrl())
+                .notifyCount(notifyTask.getNotifyCount())
+                .parameterJson(notifyTask.getParameterJson())
+                .uuid(notifyTask.getUuid())
+                .build());
+        }
+        return result;
     }
 
 }

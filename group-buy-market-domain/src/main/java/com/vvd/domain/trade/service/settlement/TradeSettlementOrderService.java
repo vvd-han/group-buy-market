@@ -1,5 +1,6 @@
 package com.vvd.domain.trade.service.settlement;
 
+import com.alibaba.fastjson.JSON;
 import com.vvd.domain.trade.adapter.repository.ITradeRepository;
 import com.vvd.domain.trade.model.aggregate.GroupBuyTeamSettlementAggregate;
 import com.vvd.domain.trade.model.entity.GroupBuyTeamEntity;
@@ -9,8 +10,11 @@ import com.vvd.domain.trade.model.entity.TradeSettlementRuleCommandEntity;
 import com.vvd.domain.trade.model.entity.TradeSettlementRuleFilterBackEntity;
 import com.vvd.domain.trade.model.entity.UserEntity;
 import com.vvd.domain.trade.service.ITradeSettlementOrderService;
+import com.vvd.domain.trade.service.ITradeTaskService;
 import com.vvd.domain.trade.service.settlement.factory.TradeSettlementRuleFilterFactory;
 import com.vvd.types.design.framework.link.model2.chain.BusinessLinkedList;
+import java.util.Map;
+import java.util.concurrent.ThreadPoolExecutor;
 import javax.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -32,6 +36,12 @@ public class TradeSettlementOrderService implements ITradeSettlementOrderService
      */
     @Resource
     private BusinessLinkedList<TradeSettlementRuleCommandEntity, TradeSettlementRuleFilterFactory.DynamicContext, TradeSettlementRuleFilterBackEntity> tradeSettlementRuleFilter;
+
+    @Resource
+    private ITradeTaskService tradeTaskService;
+
+    @Resource
+    private ThreadPoolExecutor threadPoolExecutor;
 
     /**
      * 执行拼团支付订单结算：过4节点规则链 -> 组装结算聚合对象 -> 仓储层原子结算落库
@@ -80,6 +90,18 @@ public class TradeSettlementOrderService implements ITradeSettlementOrderService
 
         // 4. 调用仓储层在本地事务内完成结算（满员时同步写入 notify_task 本地消息表）
         boolean isNotify = repository.settlementMarketPayOrder(groupBuyTeamSettlementAggregate);
+        // 5. 若本单触发满员成团，提交线程池异步立即执行一次回调；即使失败也有定时 Job 扫 notify_task 兜底补偿
+        if (isNotify) {
+            threadPoolExecutor.execute(() -> {
+                try {
+                    Map<String, Integer> notifyResultMap = tradeTaskService.execNotifyJob(teamId);
+                    log.info("成团异步回调通知完成 teamId:{} result:{}", teamId, JSON.toJSONString(notifyResultMap));
+                } catch (Exception e) {
+                    log.error("成团异步回调通知异常 teamId:{}", teamId, e);
+                }
+            });
+        }
+
         log.info("拼团交易-支付订单结算完成:{} teamId:{} isNotify:{}",
             tradePaySuccessEntity.getUserId(), teamId, isNotify);
 
