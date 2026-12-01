@@ -33,8 +33,9 @@ public class EndNode extends
         SkuVO skuVO = dynamicContext.getSkuVO();
 
         BigDecimal deductionPrice = dynamicContext.getDeductionPrice();
+        BigDecimal payPrice = dynamicContext.getPayPrice();
 
-        if (deductionPrice == null) {
+        if (deductionPrice == null || payPrice == null) {
             throw new AppException(ResponseCode.E0005.getCode(), ResponseCode.E0005.getInfo());
         }
         return TrialBalanceEntity.builder()
@@ -42,6 +43,7 @@ public class EndNode extends
             .goodsName(skuVO.getGoodsName())
             .originalPrice(skuVO.getOriginalPrice())
             .deductionPrice(deductionPrice)
+            .payPrice(payPrice)
             .targetCount(groupBuyActivityDiscountVO.getTarget())
             .startTime(groupBuyActivityDiscountVO.getStartTime())
             .endTime(groupBuyActivityDiscountVO.getEndTime())

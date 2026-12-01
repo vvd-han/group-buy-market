@@ -95,5 +95,9 @@ public class GroupBuyOrderList {
      * 更新时间
      */
     private Date updateTime;
+    /**
+     * 查询条数上限（非数据库表字段，仅用于分页/列表查询传参）
+     */
+    private Integer count;
 
 }

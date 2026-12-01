@@ -9,12 +9,14 @@ import com.vvd.domain.activity.service.trial.factory.DefaultActivityStrategyFact
 import com.vvd.types.design.framework.tree.StrategyHandler;
 import com.vvd.types.enums.ResponseCode;
 import com.vvd.types.exception.AppException;
+import java.math.BigDecimal;
 import java.util.Map;
 import javax.annotation.Resource;
 import org.springframework.stereotype.Service;
 
 @Service
-public class DiscountNode extends AbstractGroupBuyMarketSupport<MarketProductEntity, DynamicContext, TrialBalanceEntity> {
+public class DiscountNode extends
+    AbstractGroupBuyMarketSupport<MarketProductEntity, DynamicContext, TrialBalanceEntity> {
 
     @Resource
     private Map<String, IDiscountCalculateService> discountCalculateServiceMap;
@@ -32,7 +34,11 @@ public class DiscountNode extends AbstractGroupBuyMarketSupport<MarketProductEnt
         if (calculator == null) {
             throw new AppException(ResponseCode.E0001.getCode(), ResponseCode.E0001.getInfo());
         }
-        context.setDeductionPrice(calculator.calculate(request.getUserId(), context.getSkuVO().getOriginalPrice(), discount));
+        // calculator 返回的是优惠后的最终支付价；优惠金额 = 原价 - 支付价
+        BigDecimal originalPrice = context.getSkuVO().getOriginalPrice();
+        BigDecimal payPrice = calculator.calculate(request.getUserId(), originalPrice, discount);
+        context.setPayPrice(payPrice);
+        context.setDeductionPrice(originalPrice.subtract(payPrice));
         return router(request, context);
     }
 
@@ -41,4 +47,5 @@ public class DiscountNode extends AbstractGroupBuyMarketSupport<MarketProductEnt
         MarketProductEntity request, DynamicContext context) {
         return endNode;
     }
+
 }

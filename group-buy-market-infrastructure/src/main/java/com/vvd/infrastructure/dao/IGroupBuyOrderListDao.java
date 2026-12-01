@@ -40,4 +40,30 @@ public interface IGroupBuyOrderListDao {
      */
     List<String> queryGroupBuyCompleteOrderOutTradeNoListByTeamId(String teamId);
 
+    /**
+     * 查询指定用户在某活动下进行中的拼单记录（用于首页个人置顶展示）
+     *
+     * @param groupBuyOrderListReq 查询条件（需含 activityId、userId、count）
+     * @return 个人进行中拼单明细列表
+     */
+    List<GroupBuyOrderList> queryInProgressUserGroupBuyOrderDetailListByUserId(
+        GroupBuyOrderList groupBuyOrderListReq);
+
+    /**
+     * 查询其他用户在某活动下进行中的拼单记录候选集（用于首页随机“去拼单”推荐）
+     *
+     * @param groupBuyOrderListReq 查询条件（需含 activityId、userId、count）
+     * @return 他人进行中拼单明细候选列表
+     */
+    List<GroupBuyOrderList> queryInProgressUserGroupBuyOrderDetailListByRandom(
+        GroupBuyOrderList groupBuyOrderListReq);
+
+    /**
+     * 查询某活动下所有产生过有效拼单的去重 team_id 列表（用于拼团统计，兼容 MySQL 8 ONLY_FULL_GROUP_BY）
+     *
+     * @param activityId 活动ID
+     * @return 去重后的拼团组队ID列表
+     */
+    List<String> queryInProgressUserGroupBuyOrderTeamIdsByActivityId(Long activityId);
+
 }

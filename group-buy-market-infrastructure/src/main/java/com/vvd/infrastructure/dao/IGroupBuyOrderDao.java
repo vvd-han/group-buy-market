@@ -1,7 +1,10 @@
 package com.vvd.infrastructure.dao;
 
 import com.vvd.infrastructure.dao.po.GroupBuyOrder;
+import java.util.List;
+import java.util.Set;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
 
 /**
  * @author hanjiazhi
@@ -42,5 +45,37 @@ public interface IGroupBuyOrderDao {
      * @return 更新影响行数
      */
     int updateOrderStatus2COMPLETE(String teamId);
+
+    /**
+     * 按 teamId 集合批量查询处于拼单中、未满员且未过期的拼团主单（避免 N+1 循环查库）
+     *
+     * @param teamIds 拼团组队ID集合
+     * @return 符合条件的拼团主单列表
+     */
+    List<GroupBuyOrder> queryGroupBuyProgressByTeamIds(@Param("teamIds") Set<String> teamIds);
+
+    /**
+     * 统计指定拼团集合的总开团数量
+     *
+     * @param teamIds 拼团组队ID集合
+     * @return 总开团数
+     */
+    Integer queryAllTeamCount(@Param("teamIds") Set<String> teamIds);
+
+    /**
+     * 统计指定拼团集合中已成团完成的数量
+     *
+     * @param teamIds 拼团组队ID集合
+     * @return 已成团数
+     */
+    Integer queryAllTeamCompleteCount(@Param("teamIds") Set<String> teamIds);
+
+    /**
+     * 统计指定拼团集合的累计参团总人次（求和 lock_count）
+     *
+     * @param teamIds 拼团组队ID集合
+     * @return 累计参团人数
+     */
+    Integer queryAllUserCount(@Param("teamIds") Set<String> teamIds);
 
 }
