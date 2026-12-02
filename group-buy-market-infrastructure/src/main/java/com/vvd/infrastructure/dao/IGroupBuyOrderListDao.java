@@ -66,4 +66,36 @@ public interface IGroupBuyOrderListDao {
      */
     List<String> queryInProgressUserGroupBuyOrderTeamIdsByActivityId(Long activityId);
 
+    /**
+     * 按用户ID和外部交易单号查询拼单明细（不限 status，专供退单流程覆盖未支付/已支付/已退单全状态）
+     *
+     * @param groupBuyOrderListReq 查询条件（需含 userId、outTradeNo）
+     * @return 拼单明细持久化对象
+     */
+    GroupBuyOrderList queryGroupBuyOrderRecordByOutTradeNoForRefund(GroupBuyOrderList groupBuyOrderListReq);
+
+    /**
+     * 退单关闭明细-未支付未成团（status: 0 -> 2）
+     *
+     * @param groupBuyOrderListReq 更新条件（需含 userId、orderId）
+     * @return 更新影响行数
+     */
+    int unpaid2Refund(GroupBuyOrderList groupBuyOrderListReq);
+
+    /**
+     * 退单关闭明细-已支付未成团（status: 1 -> 2）
+     *
+     * @param groupBuyOrderListReq 更新条件（需含 userId、orderId）
+     * @return 更新影响行数
+     */
+    int paid2Refund(GroupBuyOrderList groupBuyOrderListReq);
+
+    /**
+     * 退单关闭明细-已支付已成团（status: 1 -> 2）
+     *
+     * @param groupBuyOrderListReq 更新条件（需含 userId、orderId）
+     * @return 更新影响行数
+     */
+    int paidTeam2Refund(GroupBuyOrderList groupBuyOrderListReq);
+
 }

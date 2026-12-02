@@ -78,4 +78,36 @@ public interface IGroupBuyOrderDao {
      */
     Integer queryAllUserCount(@Param("teamIds") Set<String> teamIds);
 
+    /**
+     * 退单更新主单-未支付未成团（lock_count 扣减，带 status = 0 与 lock_count > 0 乐观条件）
+     *
+     * @param groupBuyOrderReq 更新条件（需含 teamId、lockCount）
+     * @return 更新影响行数
+     */
+    int unpaid2Refund(GroupBuyOrder groupBuyOrderReq);
+
+    /**
+     * 退单更新主单-已支付未成团（lock_count 与 complete_count 同步扣减）
+     *
+     * @param groupBuyOrderReq 更新条件（需含 teamId、lockCount、completeCount）
+     * @return 更新影响行数
+     */
+    int paid2Refund(GroupBuyOrder groupBuyOrderReq);
+
+    /**
+     * 退单更新主单-已支付已成团且仍有剩余有效单（扣减进度并将状态置为 3-完成含退单）
+     *
+     * @param groupBuyOrderReq 更新条件（需含 teamId、lockCount、completeCount）
+     * @return 更新影响行数
+     */
+    int paidTeam2Refund(GroupBuyOrder groupBuyOrderReq);
+
+    /**
+     * 退单更新主单-已支付已成团且为最后一笔有效单（扣减进度并将状态置为 2-失败）
+     *
+     * @param groupBuyOrderReq 更新条件（需含 teamId、lockCount、completeCount）
+     * @return 更新影响行数
+     */
+    int paidTeam2RefundFail(GroupBuyOrder groupBuyOrderReq);
+
 }

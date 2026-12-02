@@ -1,6 +1,7 @@
 package com.vvd.domain.trade.adapter.repository;
 
 import com.vvd.domain.trade.model.aggregate.GroupBuyOrderAggregate;
+import com.vvd.domain.trade.model.aggregate.GroupBuyRefundAggregate;
 import com.vvd.domain.trade.model.aggregate.GroupBuyTeamSettlementAggregate;
 import com.vvd.domain.trade.model.entity.GroupBuyActivityEntity;
 import com.vvd.domain.trade.model.entity.GroupBuyTeamEntity;
@@ -121,5 +122,38 @@ public interface ITradeRepository {
      * @return 更新影响行数
      */
     int updateNotifyTaskStatusRetry(NotifyTaskEntity notifyTaskEntity);
+
+    /**
+     * 按用户ID和外部交易单号查询拼单明细（不限订单状态，供退单责任链查询 CREATE/COMPLETE/CLOSE 全状态记录）
+     *
+     * @param userId     用户ID
+     * @param outTradeNo 外部唯一交易单号
+     * @return 拼单预购订单实体，不存在则返回 null
+     */
+    MarketPayOrderEntity queryMarketPayOrderEntityByOutTradeNoForRefund(String userId, String outTradeNo);
+
+    /**
+     * 退单落库-未支付且未成团（明细置 CLOSE，主单 lock_count - 1，并写入退单 MQ 本地通知任务）
+     *
+     * @param groupBuyRefundAggregate 拼团退单聚合根
+     * @return 落库后的退单通知任务实体
+     */
+    NotifyTaskEntity unpaid2Refund(GroupBuyRefundAggregate groupBuyRefundAggregate);
+
+    /**
+     * 退单落库-已支付且未成团（明细置 CLOSE，主单 lock_count - 1 且 complete_count - 1，并写入退单 MQ 本地通知任务）
+     *
+     * @param groupBuyRefundAggregate 拼团退单聚合根
+     * @return 落库后的退单通知任务实体
+     */
+    NotifyTaskEntity paid2Refund(GroupBuyRefundAggregate groupBuyRefundAggregate);
+
+    /**
+     * 退单落库-已支付且已成团（明细置 CLOSE，主单扣减进度并更新为 FAIL 或 COMPLETE_FAIL，并写入退单 MQ 本地通知任务）
+     *
+     * @param groupBuyRefundAggregate 拼团退单聚合根
+     * @return 落库后的退单通知任务实体
+     */
+    NotifyTaskEntity paidTeam2Refund(GroupBuyRefundAggregate groupBuyRefundAggregate);
 
 }

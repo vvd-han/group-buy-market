@@ -34,18 +34,26 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import javax.annotation.Resource;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
+import com.vvd.domain.trade.model.aggregate.GroupBuyRefundAggregate;
+import com.vvd.domain.trade.model.entity.TradeRefundOrderEntity;
+import com.vvd.domain.trade.model.valobj.NotifyTypeEnumVO;
+import com.vvd.domain.trade.model.valobj.RefundTypeEnumVO;
+import com.vvd.domain.trade.model.valobj.TaskNotifyCategoryEnumVO;
+
 
 /**
  * @author hanjiazhi
  * @description
  * @create 2026/11/26 21:25
  */
+@Slf4j
 @Repository
 public class TradeRepository implements ITradeRepository {
 
@@ -67,6 +75,9 @@ public class TradeRepository implements ITradeRepository {
 
     @Value("${spring.rabbitmq.config.producer.topic_team_success.routing_key}")
     private String topic_team_success;
+
+    @Value("${spring.rabbitmq.config.producer.topic_team_refund.routing_key}")
+    private String topic_team_refund;
 
 
     @Override
@@ -422,6 +433,201 @@ public class TradeRepository implements ITradeRepository {
                 .build());
         }
         return result;
+    }
+
+    /**
+     * 按用户ID和外部交易单号查询全状态拼单明细（供退单责任链做状态路由与幂等判断）
+     *
+     * @param userId     用户ID
+     * @param outTradeNo 外部交易单号
+     * @return 拼单预购订单实体，不存在返回 null
+     */
+    @Override
+    public MarketPayOrderEntity queryMarketPayOrderEntityByOutTradeNoForRefund(String userId, String outTradeNo) {
+        GroupBuyOrderList groupBuyOrderListReq = new GroupBuyOrderList();
+        groupBuyOrderListReq.setUserId(userId);
+        groupBuyOrderListReq.setOutTradeNo(outTradeNo);
+        GroupBuyOrderList groupBuyOrderListRes =
+            groupBuyOrderListDao.queryGroupBuyOrderRecordByOutTradeNoForRefund(groupBuyOrderListReq);
+        if (null == groupBuyOrderListRes) {
+            return null;
+        }
+        return MarketPayOrderEntity.builder()
+            .orderId(groupBuyOrderListRes.getOrderId())
+            .deductionPrice(groupBuyOrderListRes.getDeductionPrice())
+            .tradeOrderStatusEnumVO(TradeOrderStatusEnumVO.valueOf(groupBuyOrderListRes.getStatus()))
+            .teamId(groupBuyOrderListRes.getTeamId())
+            .build();
+    }
+
+    /**
+     * 事务落库-未支付且未成团退单：关闭明细(0->2) -> 主单锁单量-1 -> 写入退单 MQ 本地任务
+     *
+     * @param groupBuyRefundAggregate 拼团退单聚合根
+     * @return 本地通知任务实体
+     */
+    @Transactional(timeout = 5000)
+    @Override
+    public NotifyTaskEntity unpaid2Refund(GroupBuyRefundAggregate groupBuyRefundAggregate) {
+        TradeRefundOrderEntity tradeRefundOrderEntity = groupBuyRefundAggregate.getTradeRefundOrderEntity();
+        GroupBuyProgressVO groupBuyProgress = groupBuyRefundAggregate.getGroupBuyProgress();
+
+        // 1. 乐观更新个人明细状态：0(初始锁定) -> 2(退单关闭)；保留 userId 便于未来分库分表路由
+        GroupBuyOrderList groupBuyOrderListReq = new GroupBuyOrderList();
+        groupBuyOrderListReq.setUserId(tradeRefundOrderEntity.getUserId());
+        groupBuyOrderListReq.setOrderId(tradeRefundOrderEntity.getOrderId());
+        int updateUnpaid2RefundCount = groupBuyOrderListDao.unpaid2Refund(groupBuyOrderListReq);
+        if (1 != updateUnpaid2RefundCount) {
+            log.error("逆向流程-unpaid2Refund，更新订单状态(退单)失败 userId:{} orderId:{}",
+                tradeRefundOrderEntity.getUserId(), tradeRefundOrderEntity.getOrderId());
+            throw new AppException(ResponseCode.UPDATE_ZERO);
+        }
+
+        // 2. 扣减拼团主单锁单量
+        GroupBuyOrder groupBuyOrderReq = new GroupBuyOrder();
+        groupBuyOrderReq.setTeamId(tradeRefundOrderEntity.getTeamId());
+        groupBuyOrderReq.setLockCount(groupBuyProgress.getLockCount());
+        int updateTeamUnpaid2Refund = groupBuyOrderDao.unpaid2Refund(groupBuyOrderReq);
+        if (1 != updateTeamUnpaid2Refund) {
+            log.error("逆向流程-unpaid2Refund，更新组队记录(退单)失败 userId:{} teamId:{}",
+                tradeRefundOrderEntity.getUserId(), tradeRefundOrderEntity.getTeamId());
+            throw new AppException(ResponseCode.UPDATE_ZERO);
+        }
+
+        // 3. 同事务写入本地消息任务表，保证退单成功与 MQ 通知最终一致
+        return buildAndInsertRefundNotifyTask(tradeRefundOrderEntity,
+            TaskNotifyCategoryEnumVO.TRADE_UNPAID2REFUND, RefundTypeEnumVO.UNPAID_UNLOCK);
+    }
+
+    /**
+     * 事务落库-已支付且未成团退单：关闭明细(1->2) -> 主单锁单量-1 & 完成量-1 -> 写入退单 MQ 本地任务
+     *
+     * @param groupBuyRefundAggregate 拼团退单聚合根
+     * @return 本地通知任务实体
+     */
+    @Transactional(timeout = 5000)
+    @Override
+    public NotifyTaskEntity paid2Refund(GroupBuyRefundAggregate groupBuyRefundAggregate) {
+        TradeRefundOrderEntity tradeRefundOrderEntity = groupBuyRefundAggregate.getTradeRefundOrderEntity();
+        GroupBuyProgressVO groupBuyProgress = groupBuyRefundAggregate.getGroupBuyProgress();
+
+        // 1. 乐观更新个人明细状态：1(消费完成) -> 2(退单关闭)
+        GroupBuyOrderList groupBuyOrderListReq = new GroupBuyOrderList();
+        groupBuyOrderListReq.setUserId(tradeRefundOrderEntity.getUserId());
+        groupBuyOrderListReq.setOrderId(tradeRefundOrderEntity.getOrderId());
+        int updatePaid2RefundCount = groupBuyOrderListDao.paid2Refund(groupBuyOrderListReq);
+        if (1 != updatePaid2RefundCount) {
+            log.error("逆向流程-paid2Refund，更新订单状态(退单)失败 userId:{} orderId:{}",
+                tradeRefundOrderEntity.getUserId(), tradeRefundOrderEntity.getOrderId());
+            throw new AppException(ResponseCode.UPDATE_ZERO);
+        }
+
+        // 2. 同步扣减拼团主单锁单量与完成量
+        GroupBuyOrder groupBuyOrderReq = new GroupBuyOrder();
+        groupBuyOrderReq.setTeamId(tradeRefundOrderEntity.getTeamId());
+        groupBuyOrderReq.setLockCount(groupBuyProgress.getLockCount());
+        groupBuyOrderReq.setCompleteCount(groupBuyProgress.getCompleteCount());
+        int updateTeamPaid2Refund = groupBuyOrderDao.paid2Refund(groupBuyOrderReq);
+        if (1 != updateTeamPaid2Refund) {
+            log.error("逆向流程-paid2Refund，更新组队记录(退单)失败 userId:{} teamId:{}",
+                tradeRefundOrderEntity.getUserId(), tradeRefundOrderEntity.getTeamId());
+            throw new AppException(ResponseCode.UPDATE_ZERO);
+        }
+
+        // 3. 同事务写入本地消息任务表
+        return buildAndInsertRefundNotifyTask(tradeRefundOrderEntity,
+            TaskNotifyCategoryEnumVO.TRADE_PAID2REFUND, RefundTypeEnumVO.PAID_UNFORMED);
+    }
+
+    /**
+     * 事务落库-已支付且已成团退单：关闭明细(1->2) -> 主单扣减进度并置 FAIL/COMPLETE_FAIL -> 写入退单 MQ 本地任务
+     *
+     * @param groupBuyRefundAggregate 拼团退单聚合根
+     * @return 本地通知任务实体
+     */
+    @Transactional(timeout = 5000)
+    @Override
+    public NotifyTaskEntity paidTeam2Refund(GroupBuyRefundAggregate groupBuyRefundAggregate) {
+        TradeRefundOrderEntity tradeRefundOrderEntity = groupBuyRefundAggregate.getTradeRefundOrderEntity();
+        GroupBuyProgressVO groupBuyProgress = groupBuyRefundAggregate.getGroupBuyProgress();
+        GroupBuyOrderEnumVO groupBuyOrderEnumVO = groupBuyRefundAggregate.getGroupBuyOrderEnumVO();
+
+        // 1. 乐观更新个人明细状态：1(消费完成) -> 2(退单关闭)
+        GroupBuyOrderList groupBuyOrderListReq = new GroupBuyOrderList();
+        groupBuyOrderListReq.setUserId(tradeRefundOrderEntity.getUserId());
+        groupBuyOrderListReq.setOrderId(tradeRefundOrderEntity.getOrderId());
+        int updatePaid2RefundCount = groupBuyOrderListDao.paidTeam2Refund(groupBuyOrderListReq);
+        if (1 != updatePaid2RefundCount) {
+            log.error("逆向流程-paidTeam2Refund，更新订单状态(退单)失败 userId:{} orderId:{}",
+                tradeRefundOrderEntity.getUserId(), tradeRefundOrderEntity.getOrderId());
+            throw new AppException(ResponseCode.UPDATE_ZERO);
+        }
+
+        // 2. 按目标状态更新拼团主单：还有其他成员置 COMPLETE_FAIL(3)，最后一人也退单置 FAIL(2)
+        GroupBuyOrder groupBuyOrderReq = new GroupBuyOrder();
+        groupBuyOrderReq.setTeamId(tradeRefundOrderEntity.getTeamId());
+        groupBuyOrderReq.setLockCount(groupBuyProgress.getLockCount());
+        groupBuyOrderReq.setCompleteCount(groupBuyProgress.getCompleteCount());
+
+        if (GroupBuyOrderEnumVO.COMPLETE_FAIL.equals(groupBuyOrderEnumVO)) {
+            int updateTeamPaid2Refund = groupBuyOrderDao.paidTeam2Refund(groupBuyOrderReq);
+            if (1 != updateTeamPaid2Refund) {
+                log.error("逆向流程-paidTeam2Refund，更新组队记录(完成含退单)失败 userId:{} teamId:{}",
+                    tradeRefundOrderEntity.getUserId(), tradeRefundOrderEntity.getTeamId());
+                throw new AppException(ResponseCode.UPDATE_ZERO);
+            }
+        } else if (GroupBuyOrderEnumVO.FAIL.equals(groupBuyOrderEnumVO)) {
+            int updateTeamPaid2RefundFail = groupBuyOrderDao.paidTeam2RefundFail(groupBuyOrderReq);
+            if (1 != updateTeamPaid2RefundFail) {
+                log.error("逆向流程-paidTeam2RefundFail，更新组队记录(失败)失败 userId:{} teamId:{}",
+                    tradeRefundOrderEntity.getUserId(), tradeRefundOrderEntity.getTeamId());
+                throw new AppException(ResponseCode.UPDATE_ZERO);
+            }
+        } else {
+            throw new AppException(ResponseCode.ILLEGAL_PARAMETER);
+        }
+
+        // 3. 同事务写入本地消息任务表
+        return buildAndInsertRefundNotifyTask(tradeRefundOrderEntity,
+            TaskNotifyCategoryEnumVO.TRADE_PAID_TEAM2REFUND, RefundTypeEnumVO.PAID_FORMED);
+    }
+
+    /**
+     * 组装并落库退单本地消息任务（uuid 按 teamId_category_orderId 唯一，防止同团多笔退单冲突）
+     */
+    private NotifyTaskEntity buildAndInsertRefundNotifyTask(TradeRefundOrderEntity tradeRefundOrderEntity,
+        TaskNotifyCategoryEnumVO category,
+        RefundTypeEnumVO refundType) {
+        NotifyTask notifyTask = new NotifyTask();
+        notifyTask.setActivityId(tradeRefundOrderEntity.getActivityId());
+        notifyTask.setTeamId(tradeRefundOrderEntity.getTeamId());
+        notifyTask.setNotifyCategory(category.getCode());
+        notifyTask.setNotifyType(NotifyTypeEnumVO.MQ.getCode());
+        notifyTask.setNotifyMQ(topic_team_refund);
+        notifyTask.setNotifyCount(0);
+        notifyTask.setNotifyStatus(0);
+        notifyTask.setUuid(tradeRefundOrderEntity.getTeamId()
+            + Constants.UNDERLINE + category.getCode()
+            + Constants.UNDERLINE + tradeRefundOrderEntity.getOrderId());
+        notifyTask.setParameterJson(JSON.toJSONString(new HashMap<String, Object>() {{
+            put("type", refundType.getCode());
+            put("userId", tradeRefundOrderEntity.getUserId());
+            put("teamId", tradeRefundOrderEntity.getTeamId());
+            put("orderId", tradeRefundOrderEntity.getOrderId());
+            put("outTradeNo", tradeRefundOrderEntity.getOutTradeNo());
+            put("activityId", tradeRefundOrderEntity.getActivityId());
+        }}));
+
+        notifyTaskDao.insert(notifyTask);
+
+        return NotifyTaskEntity.builder()
+            .teamId(notifyTask.getTeamId())
+            .notifyType(notifyTask.getNotifyType())
+            .notifyMQ(notifyTask.getNotifyMQ())
+            .notifyCount(notifyTask.getNotifyCount())
+            .parameterJson(notifyTask.getParameterJson())
+            .uuid(notifyTask.getUuid())
+            .build();
     }
 
 }
