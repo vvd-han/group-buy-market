@@ -718,4 +718,57 @@ public class TradeRepository implements ITradeRepository {
         return result;
     }
 
+    /**
+     * 抢占拼团队伍 Redis 缓存库存名额（无锁 incr + 恢复量补偿 + 槽位 setNx 兜底）
+     *
+     * @param teamStockKey         队伍锁单占坑计数 Key
+     * @param recoveryTeamStockKey 队伍失败/退单恢复计数 Key
+     * @param target               拼团目标成团人数
+     * @param validTime            拼团有效时长（分钟）
+     * @return true 表示占坑成功可进入落库，false 表示缓存名额已满或槽位冲突
+     */
+    @Override
+    public boolean occupyTeamStock(String teamStockKey, String recoveryTeamStockKey, Integer target,
+        Integer validTime) {
+        // 1. 读取失败/退单恢复量（由落库异常回补或 Day 6 退单 MQ 异步写入，空值按 0 处理）
+        Long recoveryCount = redisService.getAtomicLong(recoveryTeamStockKey);
+        recoveryCount = null == recoveryCount ? 0L : recoveryCount;
+
+        // 2. 原子自增并 +1（团长首次开团已占第 1 个名额且不经过此 key，故参团序号从 2 起算）
+        long occupy = redisService.incr(teamStockKey) + 1;
+
+        // 3. 超出“目标人数 + 恢复量”时立即 decr 回退，避免超量请求将计数虚高导致后续退单恢复后也抢不到
+        if (occupy > target + recoveryCount) {
+            redisService.decr(teamStockKey);
+            return false;
+        }
+
+        // 4. 给每个占坑序号加槽位兜底锁，防止集群异常导致重复序号；TTL 延后 60 分钟便于线上排查
+        String lockKey = teamStockKey + Constants.UNDERLINE + occupy;
+        int lockMinutes = (null == validTime ? 15 : validTime) + 60;
+        Boolean lock = redisService.setNx(lockKey, lockMinutes, TimeUnit.MINUTES);
+        if (!Boolean.TRUE.equals(lock)) {
+            log.warn("组队库存槽位兜底加锁失败 lockKey:{}", lockKey);
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * 落库失败时回补拼团队伍 Redis 缓存恢复量（recoveryTeamStockKey + 1）
+     *
+     * @param recoveryTeamStockKey 队伍恢复计数 Key（开团场景为空，直接忽略）
+     * @param validTime            拼团有效时长（分钟）
+     */
+    @Override
+    public void recoveryTeamStock(String recoveryTeamStockKey, Integer validTime) {
+        // 首次开团没有 teamId，未走占坑计数，无需回补
+        if (StringUtils.isBlank(recoveryTeamStockKey)) {
+            return;
+        }
+
+        redisService.incr(recoveryTeamStockKey);
+    }
+
 }

@@ -73,11 +73,12 @@ public class TradeLockOrderService implements ITradeLockOrderService {
         log.info("拼团交易-锁定营销优惠支付订单:{} activityId:{} goodsId:{}",
             userEntity.getUserId(), payActivityEntity.getActivityId(), payDiscountEntity.getGoodsId());
 
-        // 1. 执行锁单规则责任链（依次校验活动可用性 -> 用户限购次数），不通过直接抛 AppException 拦截
+        // 1. 执行锁单规则责任链（活动可用性 -> 用户限购次数 -> 参团缓存占坑），不通过直接抛 AppException 拦截
         TradeLockRuleFilterBackEntity tradeLockRuleFilterBackEntity = tradeRuleFilter.apply(
             TradeLockRuleCommandEntity.builder()
                 .activityId(payActivityEntity.getActivityId())
                 .userId(userEntity.getUserId())
+                .teamId(payActivityEntity.getTeamId())
                 .build(),
             new TradeLockRuleFilterFactory.DynamicContext());
 
@@ -92,8 +93,16 @@ public class TradeLockOrderService implements ITradeLockOrderService {
             .userTakeOrderCount(userTakeOrderCount)
             .build();
 
-        // 3. 调用仓储层落库锁单（此时仅占坑锁单尚未支付，后续将流转至支付结算或超时退单）
-        return repository.lockMarketPayOrder(groupBuyOrderAggregate);
+        try {
+            // 3. 调用仓储层落库锁单（此时仅占坑锁单尚未支付，后续将流转至支付结算或超时退单）
+            return repository.lockMarketPayOrder(groupBuyOrderAggregate);
+        } catch (Exception e) {
+            // 落库失败（如唯一索引冲突、团已过期等）时，向恢复 Key 补回 1 个名额，避免 Redis 缓存名额泄漏
+            repository.recoveryTeamStock(
+                tradeLockRuleFilterBackEntity.getRecoveryTeamStockKey(),
+                payActivityEntity.getValidTime());
+            throw e;
+        }
     }
 
 }

@@ -24,5 +24,9 @@ public class TradeLockRuleCommandEntity {
      * 活动ID
      */
     private Long activityId;
+    /**
+     * 拼单组队ID（开团时为空，参团时用于定位队伍缓存库存）
+     */
+    private String teamId;
 
 }

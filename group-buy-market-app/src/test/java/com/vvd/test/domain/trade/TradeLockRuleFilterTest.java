@@ -2,18 +2,28 @@ package com.vvd.test.domain.trade;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.fail;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.vvd.domain.trade.adapter.repository.ITradeRepository;
+import com.vvd.domain.trade.model.aggregate.GroupBuyOrderAggregate;
 import com.vvd.domain.trade.model.entity.GroupBuyActivityEntity;
+import com.vvd.domain.trade.model.entity.PayActivityEntity;
+import com.vvd.domain.trade.model.entity.PayDiscountEntity;
 import com.vvd.domain.trade.model.entity.TradeLockRuleCommandEntity;
 import com.vvd.domain.trade.model.entity.TradeLockRuleFilterBackEntity;
+import com.vvd.domain.trade.model.entity.UserEntity;
+import com.vvd.domain.trade.service.lock.TradeLockOrderService;
 import com.vvd.domain.trade.service.lock.factory.TradeLockRuleFilterFactory;
 import com.vvd.domain.trade.service.lock.filter.ActivityUsabilityRuleFilter;
+import com.vvd.domain.trade.service.lock.filter.TeamStockOccupyRuleFilter;
 import com.vvd.domain.trade.service.lock.filter.UserTakeLimitRuleFilter;
 import com.vvd.types.design.framework.link.model2.chain.BusinessLinkedList;
 import com.vvd.types.enums.ActivityStatusEnumVO;
@@ -39,14 +49,16 @@ public class TradeLockRuleFilterTest {
     public void setUp() {
         repository = mock(ITradeRepository.class);
 
-        // 构造责任链节点并注入 Mock 仓储，纯内存验证业务规则，不依赖外部数据库
+        // 构造 3 节点责任链并注入 Mock 仓储，纯内存验证业务规则，不依赖外部数据库和 Redis
         ActivityUsabilityRuleFilter activityFilter = new ActivityUsabilityRuleFilter();
         UserTakeLimitRuleFilter userLimitFilter = new UserTakeLimitRuleFilter();
+        TeamStockOccupyRuleFilter teamStockFilter = new TeamStockOccupyRuleFilter();
         ReflectionTestUtils.setField(activityFilter, "repository", repository);
         ReflectionTestUtils.setField(userLimitFilter, "repository", repository);
+        ReflectionTestUtils.setField(teamStockFilter, "repository", repository);
 
         TradeLockRuleFilterFactory factory = new TradeLockRuleFilterFactory();
-        tradeRuleFilter = factory.tradeRuleFilter(activityFilter, userLimitFilter);
+        tradeRuleFilter = factory.tradeRuleFilter(activityFilter, userLimitFilter, teamStockFilter);
     }
 
     /**
@@ -66,6 +78,94 @@ public class TradeLockRuleFilterTest {
 
         assertNotNull(back);
         assertEquals(Integer.valueOf(1), back.getUserTakeOrderCount());
+        // 首次开团 teamId 为空，不应调用 Redis 占坑且恢复 Key 为空
+        assertNull(back.getRecoveryTeamStockKey());
+        verify(repository, never()).occupyTeamStock(anyString(), anyString(), anyInt(), anyInt());
+    }
+
+    /**
+     * 正常场景：参团（teamId 非空）且 Redis 缓存占坑成功 -> 放行并返回 recoveryTeamStockKey
+     */
+    @Test
+    public void test_apply_join_team_occupy_success() throws Exception {
+        Long activityId = 100123L;
+        String userId = "vvd_user_02";
+        String teamId = "team_88888888";
+        String expectedStockKey = TradeLockRuleFilterFactory.generateTeamStockKey(activityId, teamId);
+        String expectedRecoveryKey = TradeLockRuleFilterFactory.generateRecoveryTeamStockKey(activityId, teamId);
+
+        when(repository.queryGroupBuyActivityEntityByActivityId(activityId))
+            .thenReturn(buildActivity(activityId, ActivityStatusEnumVO.EFFECTIVE, -60_000L, 60_000L, 2));
+        when(repository.queryOrderCountByActivityId(activityId, userId)).thenReturn(0);
+        when(repository.occupyTeamStock(expectedStockKey, expectedRecoveryKey, 3, 15)).thenReturn(true);
+
+        TradeLockRuleFilterBackEntity back = tradeRuleFilter.apply(
+            TradeLockRuleCommandEntity.builder().activityId(activityId).userId(userId).teamId(teamId).build(),
+            new TradeLockRuleFilterFactory.DynamicContext());
+
+        assertNotNull(back);
+        assertEquals(Integer.valueOf(0), back.getUserTakeOrderCount());
+        assertEquals(expectedRecoveryKey, back.getRecoveryTeamStockKey());
+    }
+
+    /**
+     * 异常场景：参团时 Redis 缓存名额已满 -> 拦截并抛出 E0107
+     */
+    @Test
+    public void test_apply_join_team_occupy_fail() throws Exception {
+        Long activityId = 100123L;
+        String userId = "vvd_user_03";
+        String teamId = "team_full_001";
+        String expectedStockKey = TradeLockRuleFilterFactory.generateTeamStockKey(activityId, teamId);
+        String expectedRecoveryKey = TradeLockRuleFilterFactory.generateRecoveryTeamStockKey(activityId, teamId);
+
+        when(repository.queryGroupBuyActivityEntityByActivityId(activityId))
+            .thenReturn(buildActivity(activityId, ActivityStatusEnumVO.EFFECTIVE, -60_000L, 60_000L, 2));
+        when(repository.queryOrderCountByActivityId(activityId, userId)).thenReturn(0);
+        when(repository.occupyTeamStock(expectedStockKey, expectedRecoveryKey, 3, 15)).thenReturn(false);
+
+        try {
+            tradeRuleFilter.apply(
+                TradeLockRuleCommandEntity.builder().activityId(activityId).userId(userId).teamId(teamId).build(),
+                new TradeLockRuleFilterFactory.DynamicContext());
+            fail("预期应抛出缓存库存不足异常 E0107");
+        } catch (AppException e) {
+            assertEquals(ResponseCode.E0107.getCode(), e.getCode());
+        }
+    }
+
+    /**
+     * 异常场景：参团占坑成功后 DB 落库抛出异常 -> TradeLockOrderService 必须调用 recoveryTeamStock 回补名额
+     */
+    @Test
+    public void test_lock_service_db_error_triggers_recovery() throws Exception {
+        Long activityId = 100123L;
+        String userId = "vvd_user_04";
+        String teamId = "team_rollback_001";
+        String expectedStockKey = TradeLockRuleFilterFactory.generateTeamStockKey(activityId, teamId);
+        String expectedRecoveryKey = TradeLockRuleFilterFactory.generateRecoveryTeamStockKey(activityId, teamId);
+
+        when(repository.queryGroupBuyActivityEntityByActivityId(activityId))
+            .thenReturn(buildActivity(activityId, ActivityStatusEnumVO.EFFECTIVE, -60_000L, 60_000L, 2));
+        when(repository.queryOrderCountByActivityId(activityId, userId)).thenReturn(0);
+        when(repository.occupyTeamStock(expectedStockKey, expectedRecoveryKey, 3, 15)).thenReturn(true);
+        when(repository.lockMarketPayOrder(any(GroupBuyOrderAggregate.class)))
+            .thenThrow(new AppException(ResponseCode.INDEX_EXCEPTION));
+
+        TradeLockOrderService lockOrderService = new TradeLockOrderService();
+        ReflectionTestUtils.setField(lockOrderService, "repository", repository);
+        ReflectionTestUtils.setField(lockOrderService, "tradeRuleFilter", tradeRuleFilter);
+
+        try {
+            lockOrderService.lockMarketPayOrder(
+                UserEntity.builder().userId(userId).build(),
+                PayActivityEntity.builder().activityId(activityId).teamId(teamId).validTime(15).build(),
+                PayDiscountEntity.builder().goodsId("9890001").build());
+            fail("预期应向上抛出落库异常 INDEX_EXCEPTION");
+        } catch (AppException e) {
+            assertEquals(ResponseCode.INDEX_EXCEPTION.getCode(), e.getCode());
+            verify(repository).recoveryTeamStock(expectedRecoveryKey, 15);
+        }
     }
 
     /**
@@ -161,6 +261,8 @@ public class TradeLockRuleFilterTest {
             .startTime(new Date(now + startOffsetMs))
             .endTime(new Date(now + endOffsetMs))
             .takeLimitCount(takeLimitCount)
+            .target(3)
+            .validTime(15)
             .build();
     }
 

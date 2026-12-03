@@ -172,4 +172,23 @@ public interface ITradeRepository {
      */
     List<UserGroupBuyOrderDetailEntity> queryTimeoutUnpaidOrderList();
 
+    /**
+     * 抢占拼团队伍 Redis 缓存库存名额（无锁 incr + 恢复量补偿 + 槽位 setNx 兜底）
+     *
+     * @param teamStockKey         队伍锁单占坑计数 Key
+     * @param recoveryTeamStockKey 队伍失败/退单恢复计数 Key
+     * @param target               拼团目标成团人数
+     * @param validTime            拼团有效时长（分钟）
+     * @return true 表示占坑成功可进入落库，false 表示缓存名额已满
+     */
+    boolean occupyTeamStock(String teamStockKey, String recoveryTeamStockKey, Integer target, Integer validTime);
+
+    /**
+     * 落库失败时回补拼团队伍 Redis 缓存恢复量（recoveryTeamStockKey + 1）
+     *
+     * @param recoveryTeamStockKey 队伍恢复计数 Key（开团场景为空，直接忽略）
+     * @param validTime            拼团有效时长（分钟）
+     */
+    void recoveryTeamStock(String recoveryTeamStockKey, Integer validTime);
+
 }

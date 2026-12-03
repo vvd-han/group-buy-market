@@ -54,10 +54,9 @@ public class UserTakeLimitRuleFilter implements
             throw new AppException(ResponseCode.E0103);
         }
 
-        // 作为当前链尾节点，返回非 null 结果对象结束责任链；count 用于后续生成防刷唯一键 biz_id
-        return TradeLockRuleFilterBackEntity.builder()
-            .userTakeOrderCount(count)
-            .build();
+        // 将已参与次数写入共享上下文，继续流转至第 3 节点执行组队库存占坑校验
+        dynamicContext.setUserTakeOrderCount(count);
+        return next(requestParameter, dynamicContext);
     }
 
 }
