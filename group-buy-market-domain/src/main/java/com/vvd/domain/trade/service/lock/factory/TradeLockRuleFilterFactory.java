@@ -24,6 +24,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class TradeLockRuleFilterFactory {
 
+    private static final String teamStockKey = "group_buy_market_team_stock_key_";
+
     /**
      * 装配锁单规则责任链并注册为 Spring Bean 执行顺序：1. 活动可用性校验 -> 2. 用户参与次数限制校验
      *
@@ -41,6 +43,29 @@ public class TradeLockRuleFilterFactory {
 
         return linkArmory.getLogicLink();
     }
+
+    /**
+     * 生成拼团队伍锁单占坑 Redis Key
+     *
+     * @param activityId 活动ID
+     * @param teamId     拼单组队ID
+     * @return 锁单计数 Key
+     */
+    public static String generateTeamStockKey(Long activityId, String teamId) {
+        return teamStockKey + activityId + "_" + teamId;
+    }
+
+    /**
+     * 生成拼团队伍退单恢复额度的 Redis Key（退单成功后 +1，占坑扣减时用于补偿额度）
+     *
+     * @param activityId 活动ID
+     * @param teamId     拼单组队ID
+     * @return 恢复计数 Key
+     */
+    public static String generateRecoveryTeamStockKey(Long activityId, String teamId) {
+        return teamStockKey + activityId + "_" + teamId + "_recovery";
+    }
+
 
     /**
      * @author hanjiazhi

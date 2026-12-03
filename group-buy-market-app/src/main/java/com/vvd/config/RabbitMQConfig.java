@@ -4,6 +4,7 @@ import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.TopicExchange;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -50,9 +51,37 @@ public class RabbitMQConfig {
      */
     @Bean
     public Binding topicTeamSuccessBinding(
-        Queue teamSuccessQueue,
+        @Qualifier("teamSuccessQueue") Queue teamSuccessQueue,
         @Value("${spring.rabbitmq.config.producer.topic_team_success.routing_key}") String routingKey) {
         return BindingBuilder.bind(teamSuccessQueue)
+            .to(topicExchange())
+            .with(routingKey);
+    }
+
+    /**
+     * 声明退单通知队列（持久化）
+     *
+     * @param queue 退单队列名称
+     * @return Queue 实例
+     */
+    @Bean
+    public Queue teamRefundQueue(
+        @Value("${spring.rabbitmq.config.producer.topic_team_refund.queue}") String queue) {
+        return new Queue(queue, true);
+    }
+
+    /**
+     * 将退单通知队列按 topic.team_refund 路由键绑定到 Topic 交换机
+     *
+     * @param teamRefundQueue 退单通知队列
+     * @param routingKey      退单路由键
+     * @return Binding 实例
+     */
+    @Bean
+    public Binding topicTeamRefundBinding(
+        @Qualifier("teamRefundQueue") Queue teamRefundQueue,
+        @Value("${spring.rabbitmq.config.producer.topic_team_refund.routing_key}") String routingKey) {
+        return BindingBuilder.bind(teamRefundQueue)
             .to(topicExchange())
             .with(routingKey);
     }

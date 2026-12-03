@@ -110,4 +110,12 @@ public interface IGroupBuyOrderDao {
      */
     int paidTeam2RefundFail(GroupBuyOrder groupBuyOrderReq);
 
+    /**
+     * 按 teamId 集合批量查询拼团主单完整信息（不限有效期，供超时退单扫描聚合队伍信息）
+     *
+     * @param teamIds 拼单组队ID集合
+     * @return 拼团主单列表
+     */
+    List<GroupBuyOrder> queryGroupBuyTeamByTeamIds(@Param("teamIds") Set<String> teamIds);
+
 }

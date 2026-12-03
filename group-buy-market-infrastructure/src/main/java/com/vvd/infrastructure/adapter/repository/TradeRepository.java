@@ -23,6 +23,12 @@ import com.vvd.infrastructure.dao.po.GroupBuyOrder;
 import com.vvd.infrastructure.dao.po.GroupBuyOrderList;
 import com.vvd.infrastructure.dao.po.NotifyTask;
 import com.vvd.infrastructure.dcc.DCCService;
+import com.vvd.domain.activity.model.entity.UserGroupBuyOrderDetailEntity;
+import com.vvd.infrastructure.redis.IRedisService;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import com.vvd.types.common.Constants;
 import com.vvd.types.enums.ActivityStatusEnumVO;
 import com.vvd.types.enums.GroupBuyOrderEnumVO;
@@ -71,6 +77,9 @@ public class TradeRepository implements ITradeRepository {
 
     @Resource
     private DCCService dccService;
+
+    @Resource
+    private IRedisService redisService;
 
 
     @Value("${spring.rabbitmq.config.producer.topic_team_success.routing_key}")
@@ -628,6 +637,85 @@ public class TradeRepository implements ITradeRepository {
             .parameterJson(notifyTask.getParameterJson())
             .uuid(notifyTask.getUuid())
             .build();
+    }
+
+    /**
+     * 退单成功后通过 Redis 幂等累加拼团队伍锁单恢复计数（按 orderId 加 30 天防重锁，异常时释放锁允许 MQ 重试）
+     *
+     * @param recoveryTeamStockKey 队伍恢复额度 Redis Key
+     * @param orderId              预购订单ID
+     */
+    @Override
+    public void refund2AddRecovery(String recoveryTeamStockKey, String orderId) {
+        if (StringUtils.isBlank(recoveryTeamStockKey) || StringUtils.isBlank(orderId)) {
+            return;
+        }
+
+        // 以 orderId 作为防重键，避免 RabbitMQ 重复投递导致同一笔退单被多次恢复库存
+        String lockKey = "refund_lock_" + orderId;
+        Boolean lockAcquired = redisService.setNx(lockKey, 30L, TimeUnit.DAYS);
+        if (!Boolean.TRUE.equals(lockAcquired)) {
+            log.warn("订单 {} 锁单恢复已执行或正在处理中，跳过重复恢复", orderId);
+            return;
+        }
+
+        try {
+            redisService.incr(recoveryTeamStockKey);
+            log.info("订单 {} 恢复锁单库存成功 recoveryTeamStockKey:{}", orderId, recoveryTeamStockKey);
+        } catch (Exception e) {
+            log.error("订单 {} 恢复锁单库存失败 recoveryTeamStockKey:{}", orderId, recoveryTeamStockKey, e);
+            // 仅在 incr 失败时移除防重锁，允许 MQ 消费重试再次恢复
+            redisService.remove(lockKey);
+            throw e;
+        }
+    }
+
+    /**
+     * 扫描超时未支付的拼单明细并批量关联拼团主单，组装为领域实体列表
+     *
+     * @return 超时未支付拼单明细列表
+     */
+    @Override
+    public List<UserGroupBuyOrderDetailEntity> queryTimeoutUnpaidOrderList() {
+        List<GroupBuyOrderList> groupBuyOrderLists = groupBuyOrderListDao.queryTimeoutUnpaidOrderList();
+        if (null == groupBuyOrderLists || groupBuyOrderLists.isEmpty()) {
+            return new ArrayList<>();
+        }
+
+        // 1. 提取去重 teamId 集合，一次性 IN 批量查主单，避免 N+1 查询
+        Set<String> teamIds = groupBuyOrderLists.stream()
+            .map(GroupBuyOrderList::getTeamId)
+            .collect(Collectors.toSet());
+        List<GroupBuyOrder> groupBuyOrders = groupBuyOrderDao.queryGroupBuyTeamByTeamIds(teamIds);
+        if (null == groupBuyOrders || groupBuyOrders.isEmpty()) {
+            return new ArrayList<>();
+        }
+
+        Map<String, GroupBuyOrder> groupBuyOrderMap = groupBuyOrders.stream()
+            .collect(Collectors.toMap(GroupBuyOrder::getTeamId, order -> order, (existing, replacement) -> existing));
+
+        // 2. 拼装超时未支付明细列表
+        List<UserGroupBuyOrderDetailEntity> result = new ArrayList<>(groupBuyOrderLists.size());
+        for (GroupBuyOrderList orderList : groupBuyOrderLists) {
+            GroupBuyOrder team = groupBuyOrderMap.get(orderList.getTeamId());
+            if (null == team) {
+                continue;
+            }
+            result.add(UserGroupBuyOrderDetailEntity.builder()
+                .userId(orderList.getUserId())
+                .teamId(team.getTeamId())
+                .activityId(team.getActivityId())
+                .targetCount(team.getTargetCount())
+                .completeCount(team.getCompleteCount())
+                .lockCount(team.getLockCount())
+                .validStartTime(team.getValidStartTime())
+                .validEndTime(team.getValidEndTime())
+                .outTradeNo(orderList.getOutTradeNo())
+                .source(orderList.getSource())
+                .channel(orderList.getChannel())
+                .build());
+        }
+        return result;
     }
 
 }

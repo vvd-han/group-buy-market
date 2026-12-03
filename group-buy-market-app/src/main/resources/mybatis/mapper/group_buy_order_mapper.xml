@@ -185,5 +185,23 @@
           and lock_count > 0
     </update>
 
+    <select id="queryGroupBuyTeamByTeamIds" resultMap="dataMap">
+        select team_id,
+        activity_id,
+        target_count,
+        complete_count,
+        lock_count,
+        status,
+        valid_start_time,
+        valid_end_time,
+        notify_type,
+        notify_url
+        from group_buy_order
+        where team_id in
+        <foreach item="teamId" collection="teamIds" open="(" separator="," close=")">
+            #{teamId}
+        </foreach>
+    </select>
+
 
 </mapper>

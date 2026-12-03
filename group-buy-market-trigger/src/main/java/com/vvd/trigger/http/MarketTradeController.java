@@ -20,6 +20,12 @@ import com.vvd.domain.trade.model.entity.UserEntity;
 import com.vvd.domain.trade.model.valobj.GroupBuyProgressVO;
 import com.vvd.domain.trade.service.ITradeLockOrderService;
 import com.vvd.domain.trade.service.ITradeSettlementOrderService;
+import com.vvd.api.dto.RefundMarketPayOrderRequestDTO;
+import com.vvd.api.dto.RefundMarketPayOrderResponseDTO;
+import com.vvd.domain.trade.model.entity.TradeRefundBehaviorEntity;
+import com.vvd.domain.trade.model.entity.TradeRefundCommandEntity;
+import com.vvd.domain.trade.service.ITradeRefundOrderService;
+
 import com.vvd.types.enums.ResponseCode;
 import com.vvd.types.exception.AppException;
 import java.util.Objects;
@@ -51,6 +57,9 @@ public class MarketTradeController implements IMarketTradeService {
 
     @Resource
     private ITradeSettlementOrderService tradeSettlementOrderService;
+
+    @Resource
+    private ITradeRefundOrderService tradeRefundOrderService;
 
 
     @RequestMapping(value = "lock_market_pay_order", method = RequestMethod.POST)
@@ -259,6 +268,78 @@ public class MarketTradeController implements IMarketTradeService {
             log.error("营销交易组队结算服务失败:{} requestDTO:{}", requestDTO.getUserId(),
                 JSON.toJSONString(requestDTO), e);
             return Response.<SettlementMarketPayOrderResponseDTO>builder()
+                .code(ResponseCode.UN_ERROR.getCode())
+                .info(ResponseCode.UN_ERROR.getInfo())
+                .build();
+        }
+    }
+
+    /**
+     * 营销拼团退单 HTTP 接口：校验必填参数 -> 调用退单责任链 -> 包装行为状态（SUCCESS/REPEAT）返回
+     *
+     * @param requestDTO 退单请求参数
+     * @return 退单响应结果
+     */
+    @RequestMapping(value = "refund_market_pay_order", method = RequestMethod.POST)
+    @Override
+    public Response<RefundMarketPayOrderResponseDTO> refundMarketPayOrder(
+        @RequestBody RefundMarketPayOrderRequestDTO requestDTO) {
+        try {
+            if (null == requestDTO) {
+                return Response.<RefundMarketPayOrderResponseDTO>builder()
+                    .code(ResponseCode.ILLEGAL_PARAMETER.getCode())
+                    .info(ResponseCode.ILLEGAL_PARAMETER.getInfo())
+                    .build();
+            }
+
+            log.info("营销拼团退单开始:{} outTradeNo:{}", requestDTO.getUserId(), requestDTO.getOutTradeNo());
+
+            // 校验必填参数，防止空参数穿透至领域层责任链
+            if (StringUtils.isBlank(requestDTO.getUserId()) || StringUtils.isBlank(requestDTO.getOutTradeNo())
+                || StringUtils.isBlank(requestDTO.getSource()) || StringUtils.isBlank(requestDTO.getChannel())) {
+                return Response.<RefundMarketPayOrderResponseDTO>builder()
+                    .code(ResponseCode.ILLEGAL_PARAMETER.getCode())
+                    .info(ResponseCode.ILLEGAL_PARAMETER.getInfo())
+                    .build();
+            }
+
+            // 1. 执行退单领域服务（内部走数据加载 -> 幂等防重 -> 3大策略路由）
+            TradeRefundBehaviorEntity tradeRefundBehaviorEntity = tradeRefundOrderService.refundOrder(
+                TradeRefundCommandEntity.builder()
+                    .userId(requestDTO.getUserId())
+                    .outTradeNo(requestDTO.getOutTradeNo())
+                    .source(requestDTO.getSource())
+                    .channel(requestDTO.getChannel())
+                    .build());
+
+            RefundMarketPayOrderResponseDTO responseDTO = RefundMarketPayOrderResponseDTO.builder()
+                .userId(tradeRefundBehaviorEntity.getUserId())
+                .orderId(tradeRefundBehaviorEntity.getOrderId())
+                .teamId(tradeRefundBehaviorEntity.getTeamId())
+                .code(tradeRefundBehaviorEntity.getTradeRefundBehaviorEnum().getCode())
+                .info(tradeRefundBehaviorEntity.getTradeRefundBehaviorEnum().getInfo())
+                .build();
+
+            Response<RefundMarketPayOrderResponseDTO> response = Response.<RefundMarketPayOrderResponseDTO>builder()
+                .code(ResponseCode.SUCCESS.getCode())
+                .info(ResponseCode.SUCCESS.getInfo())
+                .data(responseDTO)
+                .build();
+
+            log.info("营销拼团退单完成:{} outTradeNo:{} response:{}",
+                requestDTO.getUserId(), requestDTO.getOutTradeNo(), JSON.toJSONString(response));
+            return response;
+        } catch (AppException e) {
+            log.error("营销拼团退单业务异常:{} requestDTO:{}", requestDTO.getUserId(),
+                JSON.toJSONString(requestDTO), e);
+            return Response.<RefundMarketPayOrderResponseDTO>builder()
+                .code(e.getCode())
+                .info(e.getInfo())
+                .build();
+        } catch (Exception e) {
+            log.error("营销拼团退单服务失败:{} requestDTO:{}", requestDTO.getUserId(),
+                JSON.toJSONString(requestDTO), e);
+            return Response.<RefundMarketPayOrderResponseDTO>builder()
                 .code(ResponseCode.UN_ERROR.getCode())
                 .info(ResponseCode.UN_ERROR.getInfo())
                 .build();

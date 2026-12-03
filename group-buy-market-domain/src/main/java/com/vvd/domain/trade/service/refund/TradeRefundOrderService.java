@@ -1,5 +1,7 @@
 package com.vvd.domain.trade.service.refund;
 
+import com.vvd.domain.activity.model.entity.UserGroupBuyOrderDetailEntity;
+import com.vvd.domain.trade.adapter.repository.ITradeRepository;
 import com.vvd.domain.trade.model.entity.TradeRefundBehaviorEntity;
 import com.vvd.domain.trade.model.entity.TradeRefundCommandEntity;
 import com.vvd.domain.trade.model.valobj.RefundTypeEnumVO;
@@ -8,6 +10,7 @@ import com.vvd.domain.trade.service.ITradeRefundOrderService;
 import com.vvd.domain.trade.service.refund.business.IRefundOrderStrategy;
 import com.vvd.domain.trade.service.refund.factory.TradeRefundRuleFilterFactory;
 import com.vvd.types.design.framework.link.model2.chain.BusinessLinkedList;
+import java.util.List;
 import java.util.Map;
 import javax.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
@@ -22,14 +25,18 @@ import org.springframework.stereotype.Service;
 @Service
 public class TradeRefundOrderService implements ITradeRefundOrderService {
 
-    @Resource
-    private BusinessLinkedList<TradeRefundCommandEntity, TradeRefundRuleFilterFactory.DynamicContext, TradeRefundBehaviorEntity> tradeRefundRuleFilter;
+    private final ITradeRepository repository;
 
     private final Map<String, IRefundOrderStrategy> refundOrderStrategyMap;
 
-    public TradeRefundOrderService(Map<String, IRefundOrderStrategy> refundOrderStrategyMap) {
+    public TradeRefundOrderService(ITradeRepository repository,
+        Map<String, IRefundOrderStrategy> refundOrderStrategyMap) {
+        this.repository = repository;
         this.refundOrderStrategyMap = refundOrderStrategyMap;
     }
+
+    @Resource
+    private BusinessLinkedList<TradeRefundCommandEntity, TradeRefundRuleFilterFactory.DynamicContext, TradeRefundBehaviorEntity> tradeRefundRuleFilter;
 
     /**
      * 触发退单规则过滤链执行完整退单流程
@@ -58,6 +65,12 @@ public class TradeRefundOrderService implements ITradeRefundOrderService {
         RefundTypeEnumVO refundTypeEnumVO = RefundTypeEnumVO.getRefundTypeEnumVOByCode(teamRefundSuccess.getType());
         IRefundOrderStrategy refundOrderStrategy = refundOrderStrategyMap.get(refundTypeEnumVO.getStrategy());
         refundOrderStrategy.reverseStock(teamRefundSuccess);
+    }
+
+    @Override
+    public List<UserGroupBuyOrderDetailEntity> queryTimeoutUnpaidOrderList() {
+        log.info("扫描数据，超时组队未支付订单");
+        return repository.queryTimeoutUnpaidOrderList();
     }
 
 }

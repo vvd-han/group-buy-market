@@ -1,8 +1,10 @@
 package com.vvd.domain.trade.service;
 
+import com.vvd.domain.activity.model.entity.UserGroupBuyOrderDetailEntity;
 import com.vvd.domain.trade.model.entity.TradeRefundBehaviorEntity;
 import com.vvd.domain.trade.model.entity.TradeRefundCommandEntity;
 import com.vvd.domain.trade.model.valobj.TeamRefundSuccess;
+import java.util.List;
 
 /**
  * @author hanjiazhi
@@ -27,5 +29,12 @@ public interface ITradeRefundOrderService {
      * @throws Exception 执行异常
      */
     void restoreTeamLockStock(TeamRefundSuccess teamRefundSuccess) throws Exception;
+
+    /**
+     * 查询超时未支付的拼团订单列表（供超时自动退单 Job 分批处理）
+     *
+     * @return 超时未支付订单明细列表（单批上限 10 条）
+     */
+    List<UserGroupBuyOrderDetailEntity> queryTimeoutUnpaidOrderList();
 
 }

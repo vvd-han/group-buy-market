@@ -53,5 +53,13 @@ public class UserGroupBuyOrderDetailEntity {
      * 外部交易单号（方便用户继续支付未完成订单）
      */
     private String outTradeNo;
+    /**
+     * 渠道
+     */
+    private String source;
+    /**
+     * 来源
+     */
+    private String channel;
 
 }

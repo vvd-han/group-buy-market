@@ -98,4 +98,11 @@ public interface IGroupBuyOrderListDao {
      */
     int paidTeam2Refund(GroupBuyOrderList groupBuyOrderListReq);
 
+    /**
+     * 查询超时未支付的拼单明细列表（明细未支付、拼团进行中且活动或拼团有效窗已过期，单批上限 10 条）
+     *
+     * @return 超时未支付拼单明细列表
+     */
+    List<GroupBuyOrderList> queryTimeoutUnpaidOrderList();
+
 }

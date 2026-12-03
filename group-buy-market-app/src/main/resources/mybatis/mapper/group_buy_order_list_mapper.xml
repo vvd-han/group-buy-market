@@ -169,5 +169,30 @@
           and status = 1
     </update>
 
+    <select id="queryTimeoutUnpaidOrderList" resultMap="dataMap">
+        select l.user_id,
+               l.team_id,
+               l.order_id,
+               l.activity_id,
+               l.start_time,
+               l.end_time,
+               l.goods_id,
+               l.source,
+               l.channel,
+               l.original_price,
+               l.deduction_price,
+               l.pay_price,
+               l.status,
+               l.out_trade_no,
+               l.out_trade_time
+        from group_buy_order_list l
+                 inner join group_buy_order o on l.team_id = o.team_id
+        where l.status = 0
+          and l.out_trade_time is null
+          and o.status = 0
+          and (now() > l.end_time or now() > o.valid_end_time)
+        limit 10
+    </select>
+
 
 </mapper>

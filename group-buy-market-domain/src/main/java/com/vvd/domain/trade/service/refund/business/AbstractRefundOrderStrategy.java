@@ -5,6 +5,7 @@ import com.vvd.domain.trade.adapter.repository.ITradeRepository;
 import com.vvd.domain.trade.model.entity.NotifyTaskEntity;
 import com.vvd.domain.trade.model.valobj.TeamRefundSuccess;
 import com.vvd.domain.trade.service.ITradeTaskService;
+import com.vvd.domain.trade.service.lock.factory.TradeLockRuleFilterFactory;
 import java.util.Map;
 import java.util.concurrent.ThreadPoolExecutor;
 import javax.annotation.Resource;
@@ -49,7 +50,7 @@ public abstract class AbstractRefundOrderStrategy implements IRefundOrderStrateg
     }
 
     /**
-     * 通用锁单库存恢复模板（Day 6 接入 Redis 恢复计数与防重锁）
+     * 通用锁单库存恢复模板：拼接队伍恢复 Key 并调用仓储层幂等累加 Redis 恢复计数
      *
      * @param teamRefundSuccess 退单成功消息载荷
      * @param refundType        退单场景中文描述
@@ -59,6 +60,11 @@ public abstract class AbstractRefundOrderStrategy implements IRefundOrderStrateg
         log.info("退单；恢复锁单量 - {} userId:{} activityId:{} teamId:{} orderId:{}",
             refundType, teamRefundSuccess.getUserId(), teamRefundSuccess.getActivityId(),
             teamRefundSuccess.getTeamId(), teamRefundSuccess.getOrderId());
+        // 1. 生成该拼团队伍对应的锁单恢复 Redis Key
+        String recoveryTeamStockKey = TradeLockRuleFilterFactory.generateRecoveryTeamStockKey(
+            teamRefundSuccess.getActivityId(), teamRefundSuccess.getTeamId());
+        // 2. 以 orderId 为防重维度，幂等累加恢复计数
+        repository.refund2AddRecovery(recoveryTeamStockKey, teamRefundSuccess.getOrderId());
     }
 
 }

@@ -1,5 +1,6 @@
 package com.vvd.domain.trade.adapter.repository;
 
+import com.vvd.domain.activity.model.entity.UserGroupBuyOrderDetailEntity;
 import com.vvd.domain.trade.model.aggregate.GroupBuyOrderAggregate;
 import com.vvd.domain.trade.model.aggregate.GroupBuyRefundAggregate;
 import com.vvd.domain.trade.model.aggregate.GroupBuyTeamSettlementAggregate;
@@ -155,5 +156,20 @@ public interface ITradeRepository {
      * @return 落库后的退单通知任务实体
      */
     NotifyTaskEntity paidTeam2Refund(GroupBuyRefundAggregate groupBuyRefundAggregate);
+
+    /**
+     * 退单成功后按 orderId 防重，累加拼团队伍的 Redis 锁单恢复计数
+     *
+     * @param recoveryTeamStockKey 队伍恢复额度 Redis Key
+     * @param orderId              预购订单ID（用于防重锁）
+     */
+    void refund2AddRecovery(String recoveryTeamStockKey, String orderId);
+
+    /**
+     * 查询已超时且未支付的拼单明细列表（每次最多返回 10 条，供定时退单 Job 消费）
+     *
+     * @return 超时未支付拼单明细列表
+     */
+    List<UserGroupBuyOrderDetailEntity> queryTimeoutUnpaidOrderList();
 
 }
