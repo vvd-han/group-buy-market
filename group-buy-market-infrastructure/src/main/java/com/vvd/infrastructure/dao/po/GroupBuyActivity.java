@@ -77,4 +77,11 @@ public class GroupBuyActivity {
      */
     private Date updateTime;
 
+    /**
+     * 生成拼团活动配置缓存 Redis Key
+     */
+    public static String cacheRedisKey(Long activityId) {
+        return "group_buy_market_com.vvd.infrastructure.dao.po.GroupBuyActivity_" + activityId;
+    }
+
 }

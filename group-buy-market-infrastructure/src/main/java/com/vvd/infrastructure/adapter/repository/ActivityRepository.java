@@ -37,7 +37,7 @@ import org.springframework.stereotype.Repository;
  * @create 2026/11/11 15:59
  */
 @Repository
-public class ActivityRepository implements IActivityRepository {
+public class ActivityRepository extends AbstractRepository implements IActivityRepository {
 
     @Resource
     private IGroupBuyActivityDao groupBuyActivityDao;
@@ -55,9 +55,6 @@ public class ActivityRepository implements IActivityRepository {
     private ICrowdTagsDetailDao crowdTagsDetailDao;
 
     @Resource
-    private DCCService dccService;
-
-    @Resource
     private IGroupBuyOrderDao groupBuyOrderDao;
 
     @Resource
@@ -66,15 +63,20 @@ public class ActivityRepository implements IActivityRepository {
 
     @Override
     public GroupBuyActivityDiscountVO queryGroupBuyActivityDiscountVO(Long activityId) {
-        GroupBuyActivity groupBuyActivityRes = groupBuyActivityDao.queryValidGroupBuyActivityId(activityId);
+        // 优先从缓存获取并回写，关闭缓存开关时自动降级直连 DB
+        GroupBuyActivity groupBuyActivityRes = getFromCacheOrDb(
+            GroupBuyActivity.cacheRedisKey(activityId),
+            () -> groupBuyActivityDao.queryValidGroupBuyActivityId(activityId));
         if (null == groupBuyActivityRes) {
             return null;
         }
 
         String discountId = groupBuyActivityRes.getDiscountId();
 
-        GroupBuyDiscount groupBuyDiscountRes = groupBuyDiscountDao.queryGroupBuyActivityDiscountByDiscountId(
-            discountId);
+        // 优先从缓存获取折扣配置
+        GroupBuyDiscount groupBuyDiscountRes = getFromCacheOrDb(
+            GroupBuyDiscount.cacheRedisKey(discountId),
+            () -> groupBuyDiscountDao.queryGroupBuyActivityDiscountByDiscountId(discountId));
         if (null == groupBuyDiscountRes) {
             return null;
         }

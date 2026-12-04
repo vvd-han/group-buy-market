@@ -67,4 +67,11 @@ public class GroupBuyDiscount {
      */
     private Date updateTime;
 
+    /**
+     * 生成拼团折扣配置缓存 Redis Key
+     */
+    public static String cacheRedisKey(String discountId) {
+        return "group_buy_market_com.vvd.infrastructure.dao.po.GroupBuyDiscount_" + discountId;
+    }
+
 }

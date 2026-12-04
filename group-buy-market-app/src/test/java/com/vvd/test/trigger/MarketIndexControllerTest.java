@@ -136,7 +136,8 @@ public class MarketIndexControllerTest {
         String teamId = firstLock.getTeamId();
         assertNotNull(teamId);
 
-        // 3. 刷新首页：应能查到进行中的队伍（含有效 HH:mm:ss 倒计时），且总开团数 +1
+        // 3. 刷新首页（间隔 > 1s 避开单用户 1 QPS 限流）：应能查到进行中的队伍（含有效 HH:mm:ss 倒计时），且总开团数 +1
+        Thread.sleep(1100L);
         Response<GoodsMarketResponseDTO> midRes = marketIndexService.queryGroupBuyMarketConfig(indexReq);
         log.info("V1.0 开团后首页聚合响应: {}", JSON.toJSONString(midRes));
         assertEquals(ResponseCode.SUCCESS.getCode(), midRes.getCode());
@@ -180,7 +181,8 @@ public class MarketIndexControllerTest {
             assertEquals(ResponseCode.SUCCESS.getCode(), settleRes.getCode());
         }
 
-        // 5. 成团后再查首页统计：已成团数应精准 +1
+        // 5. 成团后再查首页统计（间隔 > 1s 避开单用户 1 QPS 限流）：已成团数应精准 +1
+        Thread.sleep(1100L);
         Response<GoodsMarketResponseDTO> afterRes = marketIndexService.queryGroupBuyMarketConfig(indexReq);
         log.info("V1.0 成团后首页统计: {}", JSON.toJSONString(afterRes.getData().getTeamStatistic()));
         assertEquals(Integer.valueOf(beforeCompleteCount + 1),

@@ -24,6 +24,18 @@ public class DCCService {
     private String cutRange;
 
     /**
+     * 缓存开启开关：0-开启缓存，1-关闭缓存（降级直查数据库）
+     */
+    @DCCValue("cacheOpenSwitch:0")
+    private String cacheOpenSwitch;
+
+    /**
+     * 限流总开关：open-开启限流，close-紧急关闭限流
+     */
+    @DCCValue("rateLimiterSwitch:open")
+    private String rateLimiterSwitch;
+
+    /**
      * SC 渠道来源黑名单，多个渠道用英文逗号分隔，如 s02c02,s03c03
      */
     @DCCValue("scBlacklist:s02c02")
@@ -53,6 +65,24 @@ public class DCCService {
         }
         List<String> list = Arrays.asList(scBlacklist.split(Constants.SPLIT));
         return list.contains(source + channel);
+    }
+
+    /**
+     * 判断是否开启 Redis 缓存（0 为开启，1 为降级关闭）
+     *
+     * @return true 表示走缓存优先，false 表示降级直查数据库
+     */
+    public boolean isCacheOpenSwitch() {
+        return "0".equals(cacheOpenSwitch);
+    }
+
+    /**
+     * 判断是否开启接口限流保护（open 为开启，close 为关闭）
+     *
+     * @return true 表示启用限流拦截，false 表示直接放行
+     */
+    public boolean isRateLimiterOpen() {
+        return "open".equalsIgnoreCase(rateLimiterSwitch);
     }
 
 }

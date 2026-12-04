@@ -13,6 +13,7 @@ import com.vvd.domain.activity.model.valobj.TeamStatisticVO;
 import com.vvd.domain.activity.service.IIndexGroupBuyMarketService;
 import com.vvd.types.enums.ResponseCode;
 import com.vvd.types.exception.AppException;
+import com.vvd.types.annotations.RateLimiterAccessInterceptor;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
+
 
 /**
  * @author hanjiazhi
@@ -45,6 +47,7 @@ public class MarketIndexController implements IMarketIndexService {
      * @param requestDTO 首页查询请求参数
      * @return 商品价格、可拼队伍列表与拼团统计
      */
+    @RateLimiterAccessInterceptor(key = "userId", fallbackMethod = "queryGroupBuyMarketConfigFallBack", permitsPerSecond = 1.0d, blacklistCount = 1)
     @RequestMapping(value = "query_group_buy_market_config", method = RequestMethod.POST)
     @Override
     public Response<GoodsMarketResponseDTO> queryGroupBuyMarketConfig(
@@ -157,6 +160,21 @@ public class MarketIndexController implements IMarketIndexService {
                 .info(ResponseCode.UN_ERROR.getInfo())
                 .build();
         }
+    }
+
+    /**
+     * 拼团首页查询限流降级回调（由 RateLimiterAOP 在触发限流或黑名单时反射调用）
+     *
+     * @param requestDTO 首页查询请求参数
+     * @return 0006 限流提示响应
+     */
+    public Response<GoodsMarketResponseDTO> queryGroupBuyMarketConfigFallBack(
+        @RequestBody GoodsMarketRequestDTO requestDTO) {
+        log.error("查询拼团营销配置限流:{}", null == requestDTO ? null : requestDTO.getUserId());
+        return Response.<GoodsMarketResponseDTO>builder()
+            .code(ResponseCode.RATE_LIMITER.getCode())
+            .info(ResponseCode.RATE_LIMITER.getInfo())
+            .build();
     }
 
 }
