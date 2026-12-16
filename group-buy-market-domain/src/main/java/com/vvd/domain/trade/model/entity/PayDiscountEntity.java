@@ -1,5 +1,6 @@
 package com.vvd.domain.trade.model.entity;
 
+import com.vvd.domain.trade.model.valobj.NotifyConfigVO;
 import java.math.BigDecimal;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -42,8 +43,16 @@ public class PayDiscountEntity {
      */
     private BigDecimal deductionPrice;
     /**
+     * 实际支付金额
+     */
+    private BigDecimal payPrice;
+    /**
      * 外部交易单号-确保外部调用唯一幂等
      */
     private String outTradeNo;
+    /**
+     * 成团回调通知配置（支持 HTTP 与 MQ 双通道）
+     */
+    private NotifyConfigVO notifyConfigVO;
 
 }

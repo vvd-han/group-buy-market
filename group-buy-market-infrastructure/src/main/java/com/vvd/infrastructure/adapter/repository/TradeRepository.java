@@ -49,7 +49,9 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import com.vvd.domain.trade.model.aggregate.GroupBuyRefundAggregate;
 import com.vvd.domain.trade.model.entity.TradeRefundOrderEntity;
+import com.vvd.domain.trade.model.valobj.NotifyConfigVO;
 import com.vvd.domain.trade.model.valobj.NotifyTypeEnumVO;
+import java.math.BigDecimal;
 import com.vvd.domain.trade.model.valobj.RefundTypeEnumVO;
 import com.vvd.domain.trade.model.valobj.TaskNotifyCategoryEnumVO;
 
@@ -102,7 +104,9 @@ public class TradeRepository implements ITradeRepository {
 
         return MarketPayOrderEntity.builder()
             .orderId(groupBuyOrderListRes.getOrderId())
+            .originalPrice(groupBuyOrderListRes.getOriginalPrice())
             .deductionPrice(groupBuyOrderListRes.getDeductionPrice())
+            .payPrice(groupBuyOrderListRes.getPayPrice())
             .tradeOrderStatusEnumVO(TradeOrderStatusEnumVO.valueOf(groupBuyOrderListRes.getStatus()))
             .teamId(groupBuyOrderListRes.getTeamId())
             .build();
@@ -123,6 +127,22 @@ public class TradeRepository implements ITradeRepository {
         PayActivityEntity payActivityEntity = groupBuyOrderAggregate.getPayActivityEntity();
         PayDiscountEntity payDiscountEntity = groupBuyOrderAggregate.getPayDiscountEntity();
 
+        // 计算实付价（兼容未传 payPrice 的历史单测：按 originalPrice - deductionPrice 兜底）
+        BigDecimal payPrice = payDiscountEntity.getPayPrice();
+        if (null == payPrice) {
+            if (null != payDiscountEntity.getOriginalPrice() && null != payDiscountEntity.getDeductionPrice()) {
+                payPrice = payDiscountEntity.getOriginalPrice().subtract(payDiscountEntity.getDeductionPrice());
+            } else {
+                payPrice = payDiscountEntity.getDeductionPrice();
+            }
+        }
+
+        NotifyConfigVO notifyConfigVO = payDiscountEntity.getNotifyConfigVO();
+        String notifyType = (null != notifyConfigVO && null != notifyConfigVO.getNotifyType())
+            ? notifyConfigVO.getNotifyType().getCode() : NotifyTypeEnumVO.HTTP.getCode();
+        String notifyUrl = (null != notifyConfigVO && StringUtils.isNotBlank(notifyConfigVO.getNotifyUrl()))
+            ? notifyConfigVO.getNotifyUrl() : null;
+
         String teamId = payActivityEntity.getTeamId();
 
         if (StringUtils.isBlank(teamId)) {
@@ -135,7 +155,7 @@ public class TradeRepository implements ITradeRepository {
             Integer validTime = null != payActivityEntity.getValidTime() ? payActivityEntity.getValidTime() : 15;
             calendar.add(Calendar.MINUTE, validTime);
 
-            // 构建拼团主单（补齐有效时间窗与默认回调类型）
+            // 构建拼团主单（落库真实实付价、有效时间窗以及 HTTP/MQ 回调配置）
             GroupBuyOrder groupBuyOrder = GroupBuyOrder.builder()
                 .teamId(teamId)
                 .activityId(payActivityEntity.getActivityId())
@@ -143,13 +163,14 @@ public class TradeRepository implements ITradeRepository {
                 .channel(payDiscountEntity.getChannel())
                 .originalPrice(payDiscountEntity.getOriginalPrice())
                 .deductionPrice(payDiscountEntity.getDeductionPrice())
-                .payPrice(payDiscountEntity.getDeductionPrice())
+                .payPrice(payPrice)
                 .targetCount(payActivityEntity.getTargetCount())
                 .completeCount(0)
                 .lockCount(1)
                 .validStartTime(currentDate)
                 .validEndTime(calendar.getTime())
-                .notifyType("HTTP")
+                .notifyType(notifyType)
+                .notifyUrl(notifyUrl)
                 .build();
 
             groupBuyOrderDao.insert(groupBuyOrder);
@@ -174,6 +195,7 @@ public class TradeRepository implements ITradeRepository {
             .channel(payDiscountEntity.getChannel())
             .originalPrice(payDiscountEntity.getOriginalPrice())
             .deductionPrice(payDiscountEntity.getDeductionPrice())
+            .payPrice(payPrice)
             .status(TradeOrderStatusEnumVO.CREATE.getCode())
             .outTradeNo(payDiscountEntity.getOutTradeNo())
             .bizId(payActivityEntity.getActivityId() + Constants.UNDERLINE + userEntity.getUserId()
@@ -188,7 +210,9 @@ public class TradeRepository implements ITradeRepository {
 
         return MarketPayOrderEntity.builder()
             .orderId(orderId)
+            .originalPrice(payDiscountEntity.getOriginalPrice())
             .deductionPrice(payDiscountEntity.getDeductionPrice())
+            .payPrice(payPrice)
             .tradeOrderStatusEnumVO(TradeOrderStatusEnumVO.CREATE)
             .teamId(teamId)
             .build();
@@ -264,6 +288,9 @@ public class TradeRepository implements ITradeRepository {
         if (null == groupBuyOrder) {
             return null;
         }
+        NotifyTypeEnumVO notifyTypeEnum = StringUtils.isNotBlank(groupBuyOrder.getNotifyType())
+            ? NotifyTypeEnumVO.valueOf(groupBuyOrder.getNotifyType().toUpperCase())
+            : NotifyTypeEnumVO.HTTP;
         return GroupBuyTeamEntity.builder()
             .teamId(groupBuyOrder.getTeamId())
             .activityId(groupBuyOrder.getActivityId())
@@ -274,6 +301,11 @@ public class TradeRepository implements ITradeRepository {
             .validStartTime(groupBuyOrder.getValidStartTime())
             .validEndTime(groupBuyOrder.getValidEndTime())
             .notifyUrl(groupBuyOrder.getNotifyUrl())
+            .notifyConfigVO(NotifyConfigVO.builder()
+                .notifyType(notifyTypeEnum)
+                .notifyUrl(groupBuyOrder.getNotifyUrl())
+                .notifyMQ(topic_team_success)
+                .build())
             .build();
     }
 
@@ -318,17 +350,25 @@ public class TradeRepository implements ITradeRepository {
             List<String> outTradeNoList = groupBuyOrderListDao.queryGroupBuyCompleteOrderOutTradeNoListByTeamId(
                 groupBuyTeamEntity.getTeamId());
 
-            // 组装本地回调任务记录（uuid 按 teamId_trade_settlement 唯一，防止同一拼团重复发通知）
+            // 按拼团主单记录的回调配置（HTTP 或 MQ）组装本地消息任务，uuid 按 teamId_trade_settlement 唯一防重
+            NotifyConfigVO notifyConfigVO = groupBuyTeamEntity.getNotifyConfigVO();
+            String notifyType = (null != notifyConfigVO && null != notifyConfigVO.getNotifyType())
+                ? notifyConfigVO.getNotifyType().getCode() : NotifyTypeEnumVO.HTTP.getCode();
+            String notifyUrl = (null != notifyConfigVO && StringUtils.isNotBlank(notifyConfigVO.getNotifyUrl()))
+                ? notifyConfigVO.getNotifyUrl()
+                : (StringUtils.isNotBlank(groupBuyTeamEntity.getNotifyUrl()) ? groupBuyTeamEntity.getNotifyUrl() : "暂无");
+            String notifyMQ = (null != notifyConfigVO && StringUtils.isNotBlank(notifyConfigVO.getNotifyMQ()))
+                ? notifyConfigVO.getNotifyMQ() : topic_team_success;
+
             NotifyTask notifyTask = new NotifyTask();
             notifyTask.setActivityId(groupBuyTeamEntity.getActivityId());
             notifyTask.setTeamId(groupBuyTeamEntity.getTeamId());
             notifyTask.setNotifyCategory("trade_settlement");
-            notifyTask.setNotifyType("HTTP");
-            notifyTask.setNotifyUrl(StringUtils.isNotBlank(groupBuyTeamEntity.getNotifyUrl())
-                ? groupBuyTeamEntity.getNotifyUrl() : "暂无");
+            notifyTask.setNotifyType(notifyType);
+            notifyTask.setNotifyUrl(NotifyTypeEnumVO.HTTP.getCode().equals(notifyType) ? notifyUrl : "暂无");
             notifyTask.setNotifyCount(0);
             notifyTask.setNotifyStatus(0);
-            notifyTask.setNotifyMQ(topic_team_success);
+            notifyTask.setNotifyMQ(NotifyTypeEnumVO.MQ.getCode().equals(notifyType) ? notifyMQ : topic_team_success);
             notifyTask.setUuid(groupBuyTeamEntity.getTeamId() + Constants.UNDERLINE + "trade_settlement");
             notifyTask.setParameterJson(JSON.toJSONString(new HashMap<String, Object>() {{
                 put("teamId", groupBuyTeamEntity.getTeamId());
@@ -463,7 +503,9 @@ public class TradeRepository implements ITradeRepository {
         }
         return MarketPayOrderEntity.builder()
             .orderId(groupBuyOrderListRes.getOrderId())
+            .originalPrice(groupBuyOrderListRes.getOriginalPrice())
             .deductionPrice(groupBuyOrderListRes.getDeductionPrice())
+            .payPrice(groupBuyOrderListRes.getPayPrice())
             .tradeOrderStatusEnumVO(TradeOrderStatusEnumVO.valueOf(groupBuyOrderListRes.getStatus()))
             .teamId(groupBuyOrderListRes.getTeamId())
             .build();

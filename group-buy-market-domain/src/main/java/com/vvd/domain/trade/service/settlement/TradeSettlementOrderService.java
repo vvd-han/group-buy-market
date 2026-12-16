@@ -79,6 +79,7 @@ public class TradeSettlementOrderService implements ITradeSettlementOrderService
             .validStartTime(tradeSettlementRuleFilterBackEntity.getValidStartTime())
             .validEndTime(tradeSettlementRuleFilterBackEntity.getValidEndTime())
             .notifyUrl(tradeSettlementRuleFilterBackEntity.getNotifyUrl())
+            .notifyConfigVO(tradeSettlementRuleFilterBackEntity.getNotifyConfigVO())
             .build();
 
         // 3. 构建拼团结算聚合对象

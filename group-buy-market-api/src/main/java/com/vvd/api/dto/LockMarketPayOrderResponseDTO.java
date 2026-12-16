@@ -22,12 +22,24 @@ public class LockMarketPayOrderResponseDTO {
      */
     private String orderId;
     /**
+     * 原始价格
+     */
+    private BigDecimal originalPrice;
+    /**
      * 折扣金额
      */
     private BigDecimal deductionPrice;
     /**
+     * 实际支付金额
+     */
+    private BigDecimal payPrice;
+    /**
      * 交易订单状态
      */
     private Integer tradeOrderStatus;
+    /**
+     * 拼单组队ID
+     */
+    private String teamId;
 
 }

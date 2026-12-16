@@ -1,5 +1,6 @@
 package com.vvd.domain.trade.model.entity;
 
+import com.vvd.domain.trade.model.valobj.NotifyConfigVO;
 import com.vvd.types.enums.GroupBuyOrderEnumVO;
 import java.util.Date;
 import lombok.AllArgsConstructor;
@@ -54,5 +55,9 @@ public class TradeSettlementRuleFilterBackEntity {
      * 成团回调地址
      */
     private String notifyUrl;
+    /**
+     * 成团回调通知配置（透传至结算落库生成对应 HTTP/MQ 任务）
+     */
+    private NotifyConfigVO notifyConfigVO;
 
 }

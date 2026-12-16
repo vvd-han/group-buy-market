@@ -1,5 +1,6 @@
 package com.vvd.domain.trade.model.entity;
 
+import com.vvd.domain.trade.model.valobj.NotifyConfigVO;
 import com.vvd.types.enums.GroupBuyOrderEnumVO;
 import java.util.Date;
 import lombok.AllArgsConstructor;
@@ -54,5 +55,9 @@ public class GroupBuyTeamEntity {
      * 成团回调地址
      */
     private String notifyUrl;
+    /**
+     * 成团回调通知配置（包含 HTTP/MQ 类型、地址与主题）
+     */
+    private NotifyConfigVO notifyConfigVO;
 
 }

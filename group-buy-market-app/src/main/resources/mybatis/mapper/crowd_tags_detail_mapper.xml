@@ -21,7 +21,7 @@
     </insert>
 
     <select id="containsUser" timeout="2" resultType="boolean">
-        select exists(select 1 from crowd_tags_detail where tag_id = #{tagId} and user_id = #{userId})
+        select exists(select 1 from crowd_tags_detail where tag_id = #{tagId} and user_id = #{userId} and binary user_id = #{userId})
     </select>
 
 </mapper>

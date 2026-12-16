@@ -27,9 +27,17 @@ public class MarketPayOrderEntity {
      */
     private String orderId;
     /**
+     * 原始价格
+     */
+    private BigDecimal originalPrice;
+    /**
      * 折扣金额
      */
     private BigDecimal deductionPrice;
+    /**
+     * 实际支付金额
+     */
+    private BigDecimal payPrice;
     /**
      * 交易订单状态枚举
      */

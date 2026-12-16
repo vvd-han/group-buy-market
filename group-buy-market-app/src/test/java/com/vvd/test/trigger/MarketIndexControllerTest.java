@@ -91,6 +91,7 @@ public class MarketIndexControllerTest {
         Response<GoodsMarketResponseDTO> beforeRes = marketIndexService.queryGroupBuyMarketConfig(indexReq);
         log.info("V1.0 首页初始聚合响应: {}", JSON.toJSONString(beforeRes));
         assertEquals(ResponseCode.SUCCESS.getCode(), beforeRes.getCode());
+        assertEquals(Long.valueOf(100123L), beforeRes.getData().getActivityId());
 
         GoodsMarketResponseDTO.Goods goods = beforeRes.getData().getGoods();
         assertNotNull(goods);

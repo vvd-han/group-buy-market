@@ -18,6 +18,8 @@ import com.vvd.domain.trade.model.entity.TradePaySettlementEntity;
 import com.vvd.domain.trade.model.entity.TradePaySuccessEntity;
 import com.vvd.domain.trade.model.entity.UserEntity;
 import com.vvd.domain.trade.model.valobj.GroupBuyProgressVO;
+import com.vvd.domain.trade.model.valobj.NotifyConfigVO;
+import com.vvd.domain.trade.model.valobj.NotifyTypeEnumVO;
 import com.vvd.domain.trade.service.ITradeLockOrderService;
 import com.vvd.domain.trade.service.ITradeSettlementOrderService;
 import com.vvd.api.dto.RefundMarketPayOrderRequestDTO;
@@ -82,12 +84,22 @@ public class MarketTradeController implements IMarketTradeService {
             Long activityId = lockMarketPayOrderRequestDTO.getActivityId();
             String outTradeNo = lockMarketPayOrderRequestDTO.getOutTradeNo();
             String teamId = lockMarketPayOrderRequestDTO.getTeamId();
+            LockMarketPayOrderRequestDTO.NotifyConfigVO notifyConfigReq = lockMarketPayOrderRequestDTO.getNotifyConfigVO();
 
             log.info("营销交易锁单:{} LockMarketPayOrderRequestDTO:{}", userId,
                 JSON.toJSONString(lockMarketPayOrderRequestDTO));
 
             if (StringUtils.isBlank(userId) || StringUtils.isBlank(source) || StringUtils.isBlank(channel)
                 || StringUtils.isBlank(goodsId) || StringUtils.isBlank(outTradeNo) || null == activityId) {
+                return Response.<LockMarketPayOrderResponseDTO>builder()
+                    .code(ResponseCode.ILLEGAL_PARAMETER.getCode())
+                    .info(ResponseCode.ILLEGAL_PARAMETER.getInfo())
+                    .build();
+            }
+            // 若显式传入 HTTP 回调模式但未填回调 URL，拦截为非法参数
+            if (null != notifyConfigReq
+                && NotifyTypeEnumVO.HTTP.getCode().equalsIgnoreCase(notifyConfigReq.getNotifyType())
+                && StringUtils.isBlank(notifyConfigReq.getNotifyUrl())) {
                 return Response.<LockMarketPayOrderResponseDTO>builder()
                     .code(ResponseCode.ILLEGAL_PARAMETER.getCode())
                     .info(ResponseCode.ILLEGAL_PARAMETER.getInfo())
@@ -100,8 +112,11 @@ public class MarketTradeController implements IMarketTradeService {
             if (null != marketPayOrderEntity) {
                 LockMarketPayOrderResponseDTO lockMarketPayOrderResponseDTO = LockMarketPayOrderResponseDTO.builder()
                     .orderId(marketPayOrderEntity.getOrderId())
+                    .originalPrice(marketPayOrderEntity.getOriginalPrice())
                     .deductionPrice(marketPayOrderEntity.getDeductionPrice())
+                    .payPrice(marketPayOrderEntity.getPayPrice())
                     .tradeOrderStatus(marketPayOrderEntity.getTradeOrderStatusEnumVO().getCode())
+                    .teamId(marketPayOrderEntity.getTeamId())
                     .build();
 
                 log.info("交易锁单记录(存在):{} marketPayOrderEntity:{}", userId,
@@ -150,6 +165,17 @@ public class MarketTradeController implements IMarketTradeService {
 
             GroupBuyActivityDiscountVO groupBuyActivityDiscountVO = trialBalanceEntity.getGroupBuyActivityDiscountVO();
 
+            // 组装回调配置（兼容未显式传 notifyConfigVO 的历史调用方，默认使用 MQ 通道）
+            NotifyConfigVO notifyConfigVO = null == notifyConfigReq
+                ? NotifyConfigVO.builder().notifyType(NotifyTypeEnumVO.MQ).build()
+                : NotifyConfigVO.builder()
+                    .notifyType(StringUtils.isBlank(notifyConfigReq.getNotifyType())
+                        ? NotifyTypeEnumVO.MQ
+                        : NotifyTypeEnumVO.valueOf(notifyConfigReq.getNotifyType().toUpperCase()))
+                    .notifyMQ(notifyConfigReq.getNotifyMQ())
+                    .notifyUrl(notifyConfigReq.getNotifyUrl())
+                    .build();
+
             // 锁单
             marketPayOrderEntity = tradeLockOrderService.lockMarketPayOrder(
                 UserEntity.builder().userId(userId).build(),
@@ -170,7 +196,9 @@ public class MarketTradeController implements IMarketTradeService {
                     .goodsName(trialBalanceEntity.getGoodsName())
                     .originalPrice(trialBalanceEntity.getOriginalPrice())
                     .deductionPrice(trialBalanceEntity.getDeductionPrice())
+                    .payPrice(trialBalanceEntity.getPayPrice())
                     .outTradeNo(outTradeNo)
+                    .notifyConfigVO(notifyConfigVO)
                     .build());
 
             log.info("交易锁单记录(新):{} marketPayOrderEntity:{}", userId, JSON.toJSONString(marketPayOrderEntity));
@@ -181,8 +209,11 @@ public class MarketTradeController implements IMarketTradeService {
                 .info(ResponseCode.SUCCESS.getInfo())
                 .data(LockMarketPayOrderResponseDTO.builder()
                     .orderId(marketPayOrderEntity.getOrderId())
+                    .originalPrice(marketPayOrderEntity.getOriginalPrice())
                     .deductionPrice(marketPayOrderEntity.getDeductionPrice())
+                    .payPrice(marketPayOrderEntity.getPayPrice())
                     .tradeOrderStatus(marketPayOrderEntity.getTradeOrderStatusEnumVO().getCode())
+                    .teamId(marketPayOrderEntity.getTeamId())
                     .build())
                 .build();
         } catch (AppException e) {

@@ -41,6 +41,9 @@ public class DCCValueBeanFactory implements BeanPostProcessor {
     @Bean("dccTopic")
     public RTopic dccRedisTopicListener(RedissonClient redissonClient) {
         RTopic topic = redissonClient.getTopic("group_buy_market_dcc");
+        if (null == topic) {
+            return null;
+        }
         topic.addListener(String.class, (charSequence, s) -> {
             String[] split = s.split(Constants.SPLIT);
 
@@ -122,13 +125,15 @@ public class DCCValueBeanFactory implements BeanPostProcessor {
                     throw new RuntimeException("dcc config error " + key + " is not null - 请配置默认值！");
                 }
 
-                // Redis 操作，判断配置Key是否存在，不存在则创建，存在则获取最新值
+                // Redis 操作，判断配置Key是否存在，不存在则创建，存在则获取最新值；单测 Mock RedissonClient 时兜底使用注解默认值
                 RBucket<String> bucket = redissonClient.getBucket(key);
-                boolean exists = bucket.isExists();
-                if (!exists) {
-                    bucket.set(defaultValue);
-                } else {
-                    setValue = bucket.get();
+                if (null != bucket) {
+                    boolean exists = bucket.isExists();
+                    if (!exists) {
+                        bucket.set(defaultValue);
+                    } else {
+                        setValue = bucket.get();
+                    }
                 }
 
                 field.setAccessible(true);

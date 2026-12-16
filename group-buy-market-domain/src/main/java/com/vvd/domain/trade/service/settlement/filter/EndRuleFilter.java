@@ -45,6 +45,7 @@ public class EndRuleFilter implements
             .validStartTime(groupBuyTeamEntity.getValidStartTime())
             .validEndTime(groupBuyTeamEntity.getValidEndTime())
             .notifyUrl(groupBuyTeamEntity.getNotifyUrl())
+            .notifyConfigVO(groupBuyTeamEntity.getNotifyConfigVO())
             .build();
     }
 

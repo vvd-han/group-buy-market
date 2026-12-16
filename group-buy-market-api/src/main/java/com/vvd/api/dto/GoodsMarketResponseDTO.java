@@ -21,6 +21,10 @@ import lombok.NoArgsConstructor;
 public class GoodsMarketResponseDTO {
 
     /**
+     * 活动ID（无进行中拼团时供前端发起首次开团使用）
+     */
+    private Long activityId;
+    /**
      * 商品试算价格信息
      */
     private Goods goods;
